@@ -97,7 +97,7 @@ What the record holds: [outputs.md](outputs.md#the-document-record).
 Parked during the AMČR pilot: not part of the pipeline or the service.
 
 An experiment, not part of the classifier. `decide_pages.py` sends page images to a decision model and writes its
-answers to a table. The images carry the script, but the service never calls it, so it has no API counterpart. The model runs on a
+answers. The images carry the script, but the service never calls it, so it has no API counterpart. The model runs on a
 server that answers `POST /v1/systemone` (Clef, Clef-Flash or Strands Decider 2B), reached through
 [decision_client.py](../../decision_client.py), so this side needs no torch and no GPU. Only the page image is sent,
 never its file name, label or text. Which archive pages may go to which server is still being settled
@@ -107,23 +107,28 @@ anywhere. `python3 decide_pages.py -h` prints the flags.
 ```bash
 python3 decide_pages.py --write-question-sets                       # regenerate decisions/*.json
 export DECISION_MODEL_URL=<server> DECISION_MODEL_NAME=<model>     # or --url and --model on each run
-python3 decide_pages.py --task triage --dir small_data_samples --per-label 3
+python3 decide_pages.py --task triage --dir small_data_samples --per-label 3 --out-dir out/triage
 python3 data_scripts/degrade_pages.py --dir small_data_samples --per-label 2 --out stage/degraded
-python3 decide_pages.py --task b4 --degradations stage/degraded/degradations.csv
+python3 decide_pages.py --task b4 --degradations stage/degraded/degradations.csv --out-dir out/b4
 ```
 
 ### What each task asks
 
-| Task     | What the model is asked                                                                                                                                                                                                                                 | Question set                       |
-|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------|
-| `b1`     | the eleven categories, each with its definition: one choice                                                                                                                                                                                             | `decisions/page_category.v1.json`  |
-| `b2`     | the same choice behind the classifier: only the pages whose `run.py --raw` top-1 score is below `--tau`, and only among its top 3                                                                                                                       | `decisions/page_category.v1.json`  |
-| `b3`     | seven yes/no page elements (printed text, handwriting, a table or form, filled-in fields, a photograph, a drawing, a stamp) and the processor that matters most; the four processor tags (OCR, HTR, tables, graphics) are computed from the elements    | `decisions/page_routes.v2.json`    |
-| `b4`     | fifteen yes/no defects of the paper, the content and the capture, the orientation of the main text, and three damage scores from 0 (none) to 4 (severe)                                                                                                 | `decisions/page_condition.v1.json` |
-| `triage` | `b3` and `b4` in one request: 27 questions                                                                                                                                                                                                              | both of the above                  |
+| Task     | What the model is asked                                                                                                                                                                                                                                                                                                  | Question set                         |
+|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------|
+| `b1`     | the eleven categories, each with its definition: one choice                                                                                                                                                                                                                                                              | `decisions/page_category.v1.json`    |
+| `b2`     | the same choice behind the classifier: only the pages whose `run.py --raw` top-1 probability is below `--tau`, and only among its top 3                                                                                                                                                                                  | `decisions/page_category.v1.json`    |
+| `b3`     | seven yes/no page elements (printed text, handwriting, a table or form, filled-in fields, a photograph, a drawing, a stamp) and the further processor that matters most. The four suggested processors (OCR, HTR, tables, graphics) follow from them: a research signal that routes nothing                              | `decisions/page_processors.v1.json`  |
+| `b4`     | fifteen yes/no defects of the paper, the content and the capture, the orientation of the main text, and three damage scores from 0 (none) to 4 (severe)                                                                                                                                                                  | `decisions/page_condition.v1.json`   |
+| `triage` | `b3` and `b4` in one request: 27 questions                                                                                                                                                                                                                                                                               | both                                 |
+
+The suggested processors never route: in the AMČR pipeline, a page digital-convert cannot read goes to the ATR, and
+its whole document with it ([atrium-project#84](https://github.com/ufal/atrium-project/issues/84) decision 3).
 
 The question sets are generated from `decide_pages.py` and never edited by hand: `--write-question-sets` rewrites
-them, and the tests fail when a committed file differs from the generator.
+them, and the tests fail when a committed file differs from the generator. Each follows
+[decisions/question_set.schema.json](../../decisions/question_set.schema.json): where its options come from, their
+identifiers, and one view per request shape, with the state and the questions as sent and their SHA-512 digest.
 
 ### Flags
 
@@ -137,68 +142,84 @@ them, and the tests fail when a committed file differs from the generator.
 | `--part`                | `dev`                                                     | the partition of that fold: `train`, `dev` or `test`                                                                                                                                  |
 | `--root`                | none                                                      | where `data_scripts/stage_fold_pages.py` put that partition's pages                                                                                                                   |
 | `--degradations`        | none                                                      | `b3`, `b4`, `triage` only: the manifest `data_scripts/degrade_pages.py` wrote ([../data-preparation.md](../data-preparation.md#controlled-defects-for-the-page-condition-experiment)) |
-| `--per-label`           | all pages                                                 | at most N pages per category, drawn with `--seed`; refused with `--degradations`                                                                                                      |
+| `--per-label`           | all pages                                                 | at most N pages per category, drawn with `--seed` (a `sampled` note in the paradata `limits`); refused with `--degradations`                                                          |
 | `--seed`                | `420`                                                     | the seed of `--per-label`                                                                                                                                                             |
-| `--limit`               | none                                                      | only the first N jobs, one job being one page at one `--max-side`, whether it sends a request or not; with `--resume`, the jobs already in the table count                            |
+| `--limit`               | none                                                      | only the first N pages, whether a request is sent or not                                                                                                                              |
+| `--dataset`             | the LINDAT page dataset's PID                             | the dataset each answer names its image in; with `--degradations`, `data_scripts/degrade_pages.py copies`                                                                             |
 | `--cnn-raw`             | none                                                      | `b2`: the `run.py --raw` table of the same pages                                                                                                                                      |
-| `--tau`                 | none                                                      | `b2`: the pages whose top-1 score in `--cnn-raw` is below this go to the model                                                                                                        |
-| `--accept-at`           | none                                                      | the lower bound of the `accept` lane ([Lanes](#lanes))                                                                                                                                |
-| `--review-below`        | none                                                      | the upper bound of the `review` lane ([Lanes](#lanes))                                                                                                                                |
-| `--max-side`            | `1024`                                                    | the longest side of the image as sent, in pixels: a larger page is scaled down and sent as JPEG; repeatable, one pass per size                                                        |
+| `--tau`                 | none                                                      | `b2`: the pages whose top-1 probability in `--cnn-raw` is below this go to the model                                                                                                  |
+| `--accept-at`           | none                                                      | the lower bound of the table's `accept` lane ([Lanes](#lanes))                                                                                                                        |
+| `--review-below`        | none                                                      | the upper bound of the table's `review` lane ([Lanes](#lanes))                                                                                                                        |
+| `--max-side`            | `1024`                                                    | the longest side of the image as sent, in pixels: a larger page is scaled down and sent as JPEG; one size per run, so a size sweep is one run per size                                |
 | `--url`                 | `$DECISION_MODEL_URL`                                     | the server; `/v1/systemone` is added unless the URL ends with it                                                                                                                      |
 | `--model`               | `$DECISION_MODEL_NAME`                                    | the model the server is asked for                                                                                                                                                     |
-| `--model-revision`      | empty                                                     | the served build or Hugging Face revision, for the paradata and the summary                                                                                                           |
-| `--served-on`           | `local` for a loopback URL, else `other`                  | where the pages went: `cluster-job`, `ufal-endpoint`, `local` or `other`; recorded instead of the URL                                                                                 |
+| `--model-revision`      | empty                                                     | the served build or Hugging Face revision, for the paradata                                                                                                                           |
+| `--served-on`           | `local` for a loopback URL, else `other`                  | where the pages went: `cluster-job`, `ufal-endpoint`, `local` or `other`; in the summary, instead of the URL                                                                          |
 | `--timeout`             | `$DECISION_TIMEOUT_S`, else `120`                         | seconds to wait for one answer                                                                                                                                                        |
 | `--retries`             | `2`                                                       | how often a request is retried after a 429, a 5xx or a failed connection; a timeout is not retried                                                                                    |
 | `--image-style`         | `data_uri`                                                | how the image travels: `data_uri`, `base64`, `url` or `image_url`; `python3 decision_client.py --probe` finds the one a server reads                                                  |
 | `--no-proxy`            | off                                                       | do not use the proxy that the environment variables name                                                                                                                              |
-| `--out`                 | `result/decide/<date-time>_<task>_<model>_DECIDE_RAW.csv` | the table; an existing file is refused without `--resume`                                                                                                                             |
-| `--resume`              | off                                                       | continue `--out`, skipping the page and size pairs already in it                                                                                                                      |
+| `--out-dir`             | `result/decide/<date-time>_<task>_<model>/`               | where the run writes; a folder that already holds answers is refused without `--resume`                                                                                               |
+| `--resume`              | off                                                       | continue `--out-dir`, asking only the pages that have no answers yet                                                                                                                  |
 
 Pages come from `--degradations`, from `--dir`, or from `--folds_csv` with `--root`, in that order of precedence. `b2`
 needs `--cnn-raw` and `--tau`. A missing input, an empty page list, an unset `--url` or `--model`, or `--resume`
-without `--out` exits 2, before any request is sent.
+without `--out-dir` exits 2, before any request is sent.
 
 ### Lanes
 
-`--accept-at` and `--review-below` sort each answer by its confidence into a lane: `accept` at or above
+`--accept-at` and `--review-below` sort each answer in the table by its confidence into a lane: `accept` at or above
 `--accept-at`, `review` below `--review-below`, and `escalate` in between. The confidence is that of the category
 choice in `b1` and `b2`, and of the primary processor in `b3` and `triage`; `b4` has no lane. The thresholds belong to
-one model revision and one wording of the questions, so set them on dev data.
+one model revision and one wording of the questions, so set them on dev data. They are recorded in the paradata, and
+the answers do not depend on them.
 
 Give both or neither; without them the `lane` column is empty. Each must lie within 0–1, and `--review-below` must
 not exceed `--accept-at`. Otherwise the run exits 2 before any request is sent.
 
 ### What a run writes
 
-* **The table,** `DECIDE_RAW`, at `--out`; the default name carries the UTC date and time, the task and the model. It
-  has one row per page and image size, appended as the answers come, so a stopped run can be resumed. A failed
-  request leaves its answer columns empty, and the run goes on.
-* **The summary,** `<table>.summary.json` beside it, also printed at the end: the count of each status, then per
-  image size the latency (median and 95th percentile), the mean input tokens and the task's figures. It covers the
-  whole table, resumed rows included.
-* **The paradata,** in `paradata/` beside the table: the mode `decide_<task>`, the model and its revision,
-  `--served-on`, the question set's digest, the image style and sizes, the thresholds and the pages. It lists the
-  `decision_model` component, Apache-2.0 ([licences.md](licences.md)). The server's URL is recorded nowhere.
+Everything goes into `--out-dir`:
+
+* **The answers,** `<set>.v<N>.page.answers.jsonl`: one file per question set the task asks, one line per page, in
+  the format of [decisions/answers.schema.json](../../decisions/answers.schema.json). A line names its subject (the
+  dataset, the image's file name and its SHA-512; a pipeline document would be its `doc_id` and its original's file
+  name and SHA-512, as [an example](../../decisions/examples/document.page_category.v1.page.answers.json) shows) and
+  holds the model's probabilities: for a choice, every offered
+  option's and the most probable one; for a score, each level's and the expected level; for a yes/no question, the
+  probability of yes. In `b2` a page is answered only below τ, and its line says so (`selected_by`) and lists the
+  options offered. An answers line holds nothing about the run: no model, server, status, latency or path.
+* **The table,** `DECIDE_RAW.csv`: the evaluation view, rebuilt from the answers, the classifier's table and the
+  labels at the end of every run, resumed runs included.
+* **The summary,** `DECIDE_RAW.summary.json`, also printed at the end: the task's figures over the table, the image
+  size, and this run's requests: where they were served (`--served-on`), how many, their statuses, the latency
+  (median and 95th percentile), the mean input tokens, and the pages answered, not selected, resumed and failed.
+* **The paradata,** in `paradata/`, as [atrium-project#84](https://github.com/ufal/atrium-project/issues/84)
+  decisions 1, 2 and 4 set them: `config` holds only what shaped the answers (the mode `decide_<task>`, the model and
+  its revision, the image style and size); `parameters` the sets asked, the dataset, τ, the lanes and the selection
+  rule with its statement, so a page without an answer reads as not selected, not as a gap; `limits` the
+  `--per-label` draw (`sampled`); `inputs` and `outputs` name every file the run read and wrote (the question sets,
+  the images, the classifier's table, the manifest; the answers, the table and the summary) by file name and
+  SHA-512. It lists the `decision_model` component, Apache-2.0 ([licences.md](licences.md)). The server's URL is
+  recorded nowhere.
+
+A page whose request fails gets no answers. It is listed among the paradata's skipped files, the run goes on, and it
+exits 1 at the end; `--resume` asks only the pages still missing.
 
 The columns of the table, by task:
 
 | Columns              | What they hold                                                                                                                                                                                                                                                                                                                             |
 |----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| every task           | `FILE`, `PAGE` (as every result table names a page), `TRUE` (the label of the page's folder)                                                                                                                                                                                                                                               |
+| every task           | `FILE`, `PAGE` (as every result table names a page), `TRUE` (the label of the page's folder); last, `ITEM`, the image the answers name                                                                                                                                                                                                     |
 | `b1`, `b2`           | `CLASS-1`, the answer; `P_<category>` for each of the eleven; `confidence`; `lane`                                                                                                                                                                                                                                                         |
-| `b2`                 | also `CNN_CLASS` and `CNN_SCORE`, the classifier's answer; `deferred` (1 when the page went to the model) and `options`, its top 3. `CLASS-1` keeps the classifier's answer when the page is not deferred or the request fails                                                                                                             |
-| `b3`, `triage`       | `P_<element>` and `GOLD_<element>` (1, 0, or empty when the true label does not say); `P_route_<tag>`, the largest P of its elements, and `GOLD_route_<tag>`; `primary_route`, `P_primary_<tag>`, `GOLD_primary` and `lane`                                                                                                                |
+| `b2`                 | also `CNN_CLASS` and `CNN_SCORE`, the classifier's answer; `deferred` (1 when the page went to the model) and `options`, its top 3. `CLASS-1` keeps the classifier's answer when the page is not deferred                                                                                                                                  |
+| `b3`, `triage`       | `P_<element>` and `GOLD_<element>` (1, 0, or empty when the true label does not say); `P_processor_<p>`, the largest P of its elements, and `GOLD_processor_<p>`; `primary_processor`, `P_primary_<p>`, `GOLD_primary` and `lane`                                                                                                          |
 | `b4`, `triage`       | `P_<defect>`; `orientation`, `P_orient_<orientation>` and `GOLD_orientation`; `E_paper_condition`, `E_content_condition` and `E_overall_damage`, the expected scores 0–4; `damage_score`, `E_overall_damage` / 4; `paper_index`, `content_index`, `capture_index` and `damage_index`, the mean defect probabilities, a check on the scores |
 | `b3`, `b4`, `triage` | also `VARIANT` (the injected defect, or `original`), `LEVEL` and `SOURCE`, from `--degradations`                                                                                                                                                                                                                                           |
-| every task           | `status`, `error`, `latency_ms`, `input_tokens`, `attempts`, `schema_digest` (the question set's digest, the prompt's version), `max_side`, `image`                                                                                                                                                                                        |
-
-`status` is `ok`, `invalid` (an answer that does not fit its question), `timeout`, `error`, `rejected` or
-`not_configured`. A page that `b2` does not defer is `not_requested`.
 
 The task's figures in the summary: top-1 accuracy in `b1` and `b2`; in `b2` also the deferred pages, those the model
 fixed and broke, McNemar's exact p and the classifier's own top-1. In `b3`, precision, recall and F1 of each element
-and tag against what the true label implies, and the primary processor's accuracy. In `b4`, the rate of each defect,
-the mean scores and the indices' rank correlation with the scores; with `--degradations`, also the paired change of
-each injected defect's probability against the original page, and the orientation accuracy on text pages.
+and suggested processor against what the true label implies, and the primary processor's accuracy. In `b4`, the rate
+of each defect, the mean scores and the indices' rank correlation with the scores; with `--degradations`, also the
+paired change of each injected defect's probability against the original page, and the orientation accuracy on text
+pages.

@@ -1,0 +1,226 @@
+{
+  "format": "atrium-decision-set/1",
+  "name": "page_processors",
+  "version": 1,
+  "status": "draft",
+  "generated_by": "decide_pages.py --write-question-sets",
+  "aspect": "form",
+  "sources": [
+    {
+      "name": "page-category",
+      "uri": "https://w3id.org/atrium/scheme/page-category",
+      "path": "atrium_vocab.py",
+      "description": "the elements' gold from the scheme's collections; the processors' gold from the hub's 'What each category suggests doing next'"
+    }
+  ],
+  "views": {
+    "page": {
+      "level": "page",
+      "modality": "image",
+      "inputs": [
+        "page_image"
+      ],
+      "state": {
+        "task": "Decide about the attached image of one scanned page.",
+        "collection": "archaeological reports and related material from Czech archives, 1920–2020"
+      },
+      "questions": {
+        "has_printed_text": {
+          "type": "noul",
+          "instructions": "Does the page carry printed or machine-typed text (body text, headings, captions or labels)?"
+        },
+        "has_handwriting": {
+          "type": "noul",
+          "instructions": "Does the page carry handwritten text or numbers (notes, labels or filled-in entries)?"
+        },
+        "has_table_form": {
+          "type": "noul",
+          "instructions": "Is any part of the page a table, a form, a ledger grid or a tabular legend?"
+        },
+        "has_filled_fields": {
+          "type": "noul",
+          "instructions": "Does the page have form fields, blanks or stamp boxes filled in by hand or by typewriter?"
+        },
+        "has_photo": {
+          "type": "noul",
+          "instructions": "Does the page show a photograph or a photographic cutout?"
+        },
+        "has_drawing": {
+          "type": "noul",
+          "instructions": "Does the page show a drawing, map, plan, section or schematic?"
+        },
+        "has_stamp": {
+          "type": "noul",
+          "instructions": "Does the page carry a stamp or seal impression?"
+        },
+        "primary_processor": {
+          "type": "choice",
+          "criteria": {
+            "ocr": "printed or machine-typed text recognition: the page is mainly printed or typed text",
+            "htr": "handwritten text recognition: the page is mainly handwritten text",
+            "tables": "table or form extraction: the page is mainly a table, a form, a ledger or a filled-in stamp",
+            "graphics": "graphics detection and extraction: the page is mainly photographs, drawings, maps or plans"
+          },
+          "instructions": "Which further processor matters most for this page?"
+        }
+      },
+      "digest": "3cbd84bb59098c11c5398f74537882dfd2face5cc9cd2b92d960a2419949d9e0233f54679051491b93908bdba4dce6d3bbb7626706d636c609f6b5fae16d2865"
+    }
+  },
+  "suggested_processors": {
+    "note": "A research signal, never a route: a suggested processor is on when any of its elements is present (P = the largest of their P). In the AMČR pipeline a page digital-convert cannot read goes to the ATR, and its whole document with it (atrium-project#84 decision 3); neither page categories nor these suggestions route a page.",
+    "elements": {
+      "ocr": [
+        "has_printed_text"
+      ],
+      "htr": [
+        "has_handwriting"
+      ],
+      "tables": [
+        "has_table_form",
+        "has_filled_fields",
+        "has_stamp"
+      ],
+      "graphics": [
+        "has_photo",
+        "has_drawing"
+      ]
+    }
+  },
+  "gold": {
+    "elements": {
+      "has_printed_text": {
+        "present": [
+          "LINE_P",
+          "LINE_T",
+          "TEXT",
+          "TEXT_P",
+          "TEXT_T"
+        ],
+        "absent": [
+          "TEXT_HW"
+        ]
+      },
+      "has_handwriting": {
+        "present": [
+          "LINE_HW",
+          "TEXT",
+          "TEXT_HW"
+        ],
+        "absent": [
+          "TEXT_P",
+          "TEXT_T"
+        ]
+      },
+      "has_table_form": {
+        "present": [
+          "DRAW_L",
+          "LINE_HW",
+          "LINE_P",
+          "LINE_T",
+          "PHOTO_L"
+        ],
+        "absent": [
+          "TEXT_HW",
+          "TEXT_P",
+          "TEXT_T"
+        ]
+      },
+      "has_filled_fields": {
+        "present": [],
+        "absent": []
+      },
+      "has_photo": {
+        "present": [
+          "PHOTO",
+          "PHOTO_L"
+        ],
+        "absent": [
+          "TEXT_HW",
+          "TEXT_P",
+          "TEXT_T"
+        ]
+      },
+      "has_drawing": {
+        "present": [
+          "DRAW",
+          "DRAW_L"
+        ],
+        "absent": [
+          "TEXT_HW",
+          "TEXT_P",
+          "TEXT_T"
+        ]
+      },
+      "has_stamp": {
+        "present": [],
+        "absent": []
+      }
+    },
+    "processors": {
+      "ocr": [
+        "TEXT",
+        "TEXT_P",
+        "TEXT_T",
+        "LINE_P",
+        "LINE_T"
+      ],
+      "htr": [
+        "TEXT",
+        "TEXT_HW",
+        "LINE_HW"
+      ],
+      "tables": [
+        "LINE_HW",
+        "LINE_P",
+        "LINE_T",
+        "DRAW_L",
+        "PHOTO_L"
+      ],
+      "graphics": [
+        "DRAW",
+        "DRAW_L",
+        "PHOTO",
+        "PHOTO_L"
+      ]
+    },
+    "primary_processor": {
+      "TEXT_P": [
+        "ocr"
+      ],
+      "TEXT_T": [
+        "ocr"
+      ],
+      "TEXT_HW": [
+        "htr"
+      ],
+      "TEXT": [
+        "ocr",
+        "htr"
+      ],
+      "LINE_P": [
+        "tables"
+      ],
+      "LINE_T": [
+        "tables"
+      ],
+      "LINE_HW": [
+        "tables"
+      ],
+      "DRAW": [
+        "graphics"
+      ],
+      "PHOTO": [
+        "graphics"
+      ],
+      "DRAW_L": [
+        "graphics",
+        "tables"
+      ],
+      "PHOTO_L": [
+        "graphics",
+        "tables"
+      ]
+    }
+  }
+}

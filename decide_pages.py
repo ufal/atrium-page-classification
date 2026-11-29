@@ -1,51 +1,62 @@
 #!/usr/bin/env python3
 """decide_pages.py — decision models on page images (issue #58, track 1; ufal/atrium-project#83).
 
-An experiment CLI, outside the service and its image. It sends page images to a decision model
-served at ``POST /v1/systemone`` (``decision_client.py``) and writes one ``DECIDE_RAW`` table per run.
-The model runs on the server, so this needs no torch: it runs in the repository's own environment.
-The input is the page image only; no file name, label or text goes with it.
+Parked during the AMČR pilot: not part of the pipeline or the service. An experiment CLI: it sends page
+images to a decision model served at ``POST /v1/systemone`` (``decision_client.py``) and writes the
+model's answers. The model runs on the server, so this needs no torch: it runs in the repository's own
+environment. The input is the page image only; no file name, label or text goes with it.
 
-The tasks (the #58 plan):
+The tasks (the #58 plan), each asking one or two question sets of ``decisions/``:
 
-* **b1** — the 11 labels, standalone: one ``choice`` over ``model_registry.CATEGORIES``, each label
-  described by its ``atrium_vocab`` definition. The control.
-* **b2** — the cascade: the CNN answers every page (a ``run.py --raw`` table); a page whose raw top-1
-  probability is below ``--tau`` goes to the decision model, which chooses among the CNN's top 3
-  only. ``CLASS-1`` is the cascade's answer for every page, so the table scores as a whole.
-* **b3** — content and processors, for triage. Seven yes/no *elements* (printed text, handwriting,
-  table or form, filled-in fields, photograph, drawing, stamp): a page can carry all of them at once.
-  The four *processor tags* (``ROUTES``: OCR, HTR, table/form extraction, graphics extraction) are
-  computed from them in code, P(tag) = the largest P of its elements (``ROUTE_ELEMENTS``). One
-  ``choice``, ``primary_route``, names the processor that matters most. Scored against what the
-  true label implies: elements three-state from ``atrium_vocab.COLLECTIONS`` (``element_gold``),
-  tags and the primary processor from the hub's "what each category suggests doing next".
-* **b4** — the page's condition. Fifteen yes/no *defects* in three aspects (``DEFECTS``: the paper,
-  the content, the capture), the ``orientation`` of the main text, and three ``score`` questions
-  from 0 (none) to 4 (severe): ``paper_condition``, ``content_condition`` and ``overall_damage``.
-  ``damage_score`` is ``overall_damage`` / 4. The per-aspect means of the defect probabilities
-  (``paper_index``, ``content_index``, ``capture_index``, ``damage_index``) are computed in code as a
+* **b1** — ``page_category``: the 11 labels, standalone, one ``choice`` over
+  ``model_registry.CATEGORIES``, each label described by its ``atrium_vocab`` definition. The control.
+* **b2** — ``page_category`` behind the classifier: the classifier answers every page (a ``run.py --raw``
+  table); a page whose top-1 probability is below ``--tau`` goes to the decision model, which chooses
+  among the classifier's top 3 only. The table's ``CLASS-1`` is the cascade's answer for every page.
+* **b3** — ``page_processors``: seven yes/no *elements* (printed text, handwriting, table or form,
+  filled-in fields, photograph, drawing, stamp) and ``primary_processor``, the further processor that
+  would matter most. The four *suggested processors* (``PROCESSORS``: OCR, HTR, table/form extraction,
+  graphics extraction) are computed from the elements in code, P = the largest P of their elements
+  (``PROCESSOR_ELEMENTS``). They are a research signal and never route a page: in the AMČR pipeline a
+  page goes to the ATR on digital-convert's verdict, and page categories route nothing. Scored against
+  what the true label implies (``element_gold``, ``PROCESSOR_GOLD``, ``PRIMARY_GOLD``).
+* **b4** — ``page_condition``: fifteen yes/no *defects* in three aspects (``DEFECTS``: the paper, the
+  content, the capture), the ``orientation`` of the main text, and three ``score`` questions from 0
+  (none) to 4 (severe). The per-aspect means of the defect probabilities are computed in the table as a
   check on the model's own scores, never in their place.
 * **triage** — b3 and b4 in one request: one prefill of the image for 27 questions.
 
 The page condition has no gold in the dataset. ``data_scripts/degrade_pages.py`` makes controlled
-copies of clean pages (rotation, skew, yellowing, faint ink, blur, a cut-off edge, uneven light) and
-a manifest; ``--degradations <manifest>`` reads the pages from it, and the summary reports, per
-injected defect, the paired change of its probability against the original page.
+copies of clean pages and a manifest; ``--degradations <manifest>`` reads the pages from it, and the
+summary reports, per injected defect, the paired change of its probability against the original page.
 
-The question sets are generated, never hand-edited: ``--write-question-sets`` writes
-``decisions/page_category.v1.json``, ``decisions/page_routes.v2.json`` and
-``decisions/page_condition.v1.json`` (``tests/test_decide_pages.py`` fails when they drift). Typical
-runs, from the repository root::
+**Formats.** The question sets are generated, never hand-edited: ``--write-question-sets`` writes
+``decisions/page_category.v1.json``, ``decisions/page_processors.v1.json`` and
+``decisions/page_condition.v1.json`` in the layout of ``decisions/question_set.schema.json``. A run
+writes into ``--out-dir``:
+
+* ``<set>.v<N>.page.answers.jsonl`` — per set asked, one answers document per image
+  (``decisions/answers.schema.json``): the subject (the dataset, the image's file name and SHA-512) and
+  the model's probabilities. Nothing else: no model, server, status, latency or path;
+* ``DECIDE_RAW.csv`` — the evaluation view, rebuilt from the answers, the classifier's table and the
+  labels at the end of every run (``FILE``, ``PAGE``, ``TRUE``, ``CLASS-1`` as every result table here);
+* ``DECIDE_RAW.summary.json`` — the task's figures over the table, and this run's requests: where they
+  were served, statuses, latency and input tokens;
+* ``paradata/`` — the run (paradata 3.0, as atrium-project#84 decisions 1, 2 and 4 set it): only what
+  shaped the answers in ``config``, the sets and the selection rule in ``parameters``, the
+  ``--per-label`` draw in ``limits`` (``sampled``), every file read and written by name and SHA-512.
+
+A page whose request fails gets no answers; it is listed in the paradata, the run goes on and exits 1
+at the end, and ``--resume`` asks only the pages still missing. One image size per run: a size sweep is
+one run per ``--max-side``. Typical runs, from the repository root::
 
     python3 decide_pages.py --write-question-sets
-    # Phase A smoke: 3 public sample pages per label, three image sizes
-    python3 decide_pages.py --task b1 --dir small_data_samples --per-label 3 \\
-        --max-side 768 --max-side 1024 --max-side 1536
+    # Phase A smoke: 3 public sample pages per label
+    python3 decide_pages.py --task b1 --dir small_data_samples --per-label 3 --max-side 768
     # B1 on the fold-1 dev partition, staged with data_scripts/stage_fold_pages.py
     python3 decide_pages.py --task b1 --folds_csv licensed_crossval_folds.csv --fold fold1 --part dev \\
         --root stage/fold1_dev
-    # B2 behind a CNN run of the same pages
+    # B2 behind a classifier run of the same pages
     python3 decide_pages.py --task b2 --dir stage/fold1_dev --cnn-raw result/tables/<stamp>_EVAL_RAW.csv --tau 0.9
     # Triage (B3 + B4) on the public samples, and on degraded copies of them
     python3 decide_pages.py --task triage --dir small_data_samples --per-label 3
@@ -53,9 +64,8 @@ runs, from the repository root::
     python3 decide_pages.py --task b4 --degradations stage/degraded/degradations.csv
 
 ``--url``, ``--model`` and ``--timeout`` default to ``DECISION_MODEL_URL``, ``DECISION_MODEL_NAME`` and
-``DECISION_TIMEOUT_S``. ``--resume --out <table>`` continues a stopped run. Which archive data may be
-sent to which server is settled on ufal/atrium-project#83; the public ``small_data_samples`` may go
-anywhere.
+``DECISION_TIMEOUT_S``. Which archive data may be sent to which server is settled on
+ufal/atrium-project#83; the public ``small_data_samples`` may go anywhere.
 """
 
 from __future__ import annotations
@@ -63,6 +73,7 @@ from __future__ import annotations
 import argparse
 import csv
 import functools
+import hashlib
 import json
 import os
 import random
@@ -70,6 +81,7 @@ import re
 import statistics
 import sys
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -80,10 +92,35 @@ from model_registry import CATEGORIES
 REPO_ROOT = Path(__file__).resolve().parent
 QUESTION_DIR = REPO_ROOT / "decisions"
 PAGE_SET_FILE = QUESTION_DIR / "page_category.v1.json"
-ROUTE_SET_FILE = QUESTION_DIR / "page_routes.v2.json"
+PROCESSOR_SET_FILE = QUESTION_DIR / "page_processors.v1.json"
 CONDITION_SET_FILE = QUESTION_DIR / "page_condition.v1.json"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 TASKS = ("b1", "b2", "b3", "b4", "triage")
+
+SET_FORMAT = "atrium-decision-set/1"
+ANSWERS_FORMAT = "atrium-decisions/1"
+GENERATED_BY = "decide_pages.py --write-question-sets"
+VIEW = "page"
+#: The question sets, their versions and files, and the sets each task asks (in request order).
+SET_VERSIONS: Dict[str, int] = {"page_category": 1, "page_processors": 1, "page_condition": 1}
+SET_FILES: Dict[str, Path] = {
+    "page_category": PAGE_SET_FILE,
+    "page_processors": PROCESSOR_SET_FILE,
+    "page_condition": CONDITION_SET_FILE,
+}
+TASK_SETS: Dict[str, Tuple[str, ...]] = {
+    "b1": ("page_category",),
+    "b2": ("page_category",),
+    "b3": ("page_processors",),
+    "b4": ("page_condition",),
+    "triage": ("page_processors", "page_condition"),
+}
+#: The published page dataset (LINDAT/CLARIAH-CZ, CC BY-NC 4.0): the default ``--dataset``.
+DATASET_PID = "http://hdl.handle.net/20.500.12800/1-6184"
+#: The ``--dataset`` of degraded copies: their manifest, an input of the run, names each original.
+SYNTHETIC_DATASET = "data_scripts/degrade_pages.py copies"
+TABLE_NAME = "DECIDE_RAW.csv"
+SUMMARY_NAME = "DECIDE_RAW.summary.json"
 
 #: What the state says about every page. No file name or label is sent with it.
 PAGE_STATE = {
@@ -93,7 +130,7 @@ PAGE_STATE = {
 
 PAGE_INSTRUCTIONS = "Which category best describes the attached page image?"
 
-# ── B3: content and processors ────────────────────────────────────────────────────────────────
+# ── B3: elements and suggested processors ─────────────────────────────────────────────────────
 
 #: What can be on a page. A page may carry any number of them.
 ELEMENTS: Dict[str, str] = {
@@ -106,28 +143,36 @@ ELEMENTS: Dict[str, str] = {
     "has_stamp": "Does the page carry a stamp or seal impression?",
 }
 
-#: The four processors a page can be sent on to, and what each one is for.
-ROUTES: Dict[str, str] = {
+#: The four further processors a page could suggest, and what each one is for. A research signal:
+#: none of them routes a page. In the AMČR pipeline a page goes to the ATR on digital-convert's verdict
+#: for that page, and page categories route nothing (ufal/atrium-project#84, H3 and D33).
+PROCESSORS: Dict[str, str] = {
     "ocr": "printed or machine-typed text recognition: the page is mainly printed or typed text",
     "htr": "handwritten text recognition: the page is mainly handwritten text",
     "tables": "table or form extraction: the page is mainly a table, a form, a ledger or a filled-in stamp",
     "graphics": "graphics detection and extraction: the page is mainly photographs, drawings, maps or plans",
 }
 PRIMARY_INSTRUCTIONS = "Which further processor matters most for this page?"
+SUGGESTED_NOTE = (
+    "A research signal, never a route: a suggested processor is on when any of its elements is present "
+    "(P = the largest of their P). In the AMČR pipeline a page digital-convert cannot read goes to the ATR, "
+    "and its whole document with it (atrium-project#84 decision 3); neither page categories nor these "
+    "suggestions route a page."
+)
 
-#: A processor tag is on when any of its elements is present (P = the largest of their P).
-#: A stamp is routed with tables and forms: an archive stamp is a small form with filled-in fields.
-ROUTE_ELEMENTS: Dict[str, Tuple[str, ...]] = {
+#: A suggested processor is on when any of its elements is present (P = the largest of their P).
+#: A stamp goes with tables and forms: an archive stamp is a small form with filled-in fields.
+PROCESSOR_ELEMENTS: Dict[str, Tuple[str, ...]] = {
     "ocr": ("has_printed_text",),
     "htr": ("has_handwriting",),
     "tables": ("has_table_form", "has_filled_fields", "has_stamp"),
     "graphics": ("has_photo", "has_drawing"),
 }
 
-#: The tags each true label implies: the hub's "What each category suggests doing next"
+#: The processors each true label implies: the hub's "What each category suggests doing next"
 #: (docs_site/workflows/page-classification.md). Captions on DRAW/PHOTO pages ("through OCR, if
 #: any") are not in it: the label does not say whether there is one.
-ROUTE_GOLD: Dict[str, Tuple[str, ...]] = {
+PROCESSOR_GOLD: Dict[str, Tuple[str, ...]] = {
     "ocr": ("TEXT", "TEXT_P", "TEXT_T", "LINE_P", "LINE_T"),
     "htr": ("TEXT", "TEXT_HW", "LINE_HW"),
     "tables": ("LINE_HW", "LINE_P", "LINE_T", "DRAW_L", "PHOTO_L"),
@@ -293,10 +338,10 @@ def page_questions(labels: Optional[Sequence[str]] = None) -> Dict[str, Dict[str
     return dc.questions({"page_category": dc.choice(PAGE_INSTRUCTIONS, {k: definitions[k] for k in offered})})
 
 
-def content_questions() -> Dict[str, Dict[str, Any]]:
+def processor_questions() -> Dict[str, Dict[str, Any]]:
     """B3: the seven elements and the primary processor."""
     items: Dict[str, Dict[str, Any]] = {element: dc.noul(text) for element, text in ELEMENTS.items()}
-    items["primary_route"] = dc.choice(PRIMARY_INSTRUCTIONS, ROUTES)
+    items["primary_processor"] = dc.choice(PRIMARY_INSTRUCTIONS, PROCESSORS)
     return dc.questions(items)
 
 
@@ -311,56 +356,104 @@ def condition_questions() -> Dict[str, Dict[str, Any]]:
     return dc.questions(items)
 
 
+#: The questions of each set, as its single view sends them.
+SET_QUESTIONS = {
+    "page_category": page_questions,
+    "page_processors": processor_questions,
+    "page_condition": condition_questions,
+}
+
+
 def task_questions(task: str) -> Dict[str, Dict[str, Any]]:
     """The question set one request of *task* carries (b2 narrows the choice per page)."""
-    if task == "b3":
-        return content_questions()
-    if task == "b4":
-        return condition_questions()
-    if task == "triage":
-        return dc.questions({**content_questions(), **condition_questions()})
-    return page_questions()
+    merged: Dict[str, Dict[str, Any]] = {}
+    for name in TASK_SETS[task]:
+        merged.update(SET_QUESTIONS[name]())
+    return dc.questions(merged)
+
+
+def canonical_sha512(value: Any) -> str:
+    """SHA-512 of the canonical JSON of *value*: sorted keys, no spaces, UTF-8."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha512(text.encode("utf-8")).hexdigest()
+
+
+def page_view(questions: Mapping[str, Any]) -> Dict[str, Any]:
+    """The one view of a page set: one page image, the state and the questions as sent, and their digest."""
+    return {
+        "level": "page",
+        "modality": "image",
+        "inputs": ["page_image"],
+        "state": dict(PAGE_STATE),
+        "questions": dict(questions),
+        "digest": canonical_sha512({"state": PAGE_STATE, "questions": questions}),
+    }
 
 
 def question_sets() -> Dict[Path, Dict[str, Any]]:
-    """The committed question-set files, as they should read."""
-    common = {"generated_by": "decide_pages.py --write-question-sets", "state": PAGE_STATE}
-    page = page_questions()
-    content = content_questions()
-    condition = condition_questions()
+    """The committed question-set files, as they should read (``decisions/question_set.schema.json``)."""
+    import atrium_vocab  # noqa: PLC0415
+
+    scheme = {"name": "page-category", "uri": atrium_vocab.scheme_uri("page-category"), "path": "atrium_vocab.py"}
+
+    def header(name: str, aspect: str) -> Dict[str, Any]:
+        return {
+            "format": SET_FORMAT,
+            "name": name,
+            "version": SET_VERSIONS[name],
+            "status": "draft",
+            "generated_by": GENERATED_BY,
+            "aspect": aspect,
+        }
+
     return {
         PAGE_SET_FILE: {
-            "name": "page_category",
-            "version": 1,
-            **common,
-            "source": "labels: model_registry.CATEGORIES (order); descriptions: atrium_vocab.CONCEPTS['page-category']",
-            "questions": page,
-            "schema_digest": dc.schema_digest(page),
+            **header("page_category", "form"),
+            "sources": [
+                {
+                    **scheme,
+                    "description": "the labels in model_registry.CATEGORIES order, each with its English definition",
+                }
+            ],
+            "options": {
+                "page_category": {
+                    label: {"uri": atrium_vocab.concept_uri("page-category", label)} for label in CATEGORIES
+                }
+            },
+            "views": {VIEW: page_view(page_questions())},
         },
-        ROUTE_SET_FILE: {
-            "name": "page_routes",
-            "version": 2,
-            **common,
-            "source": (
-                "#58 plan, B3 (v2, 2026-11-08): elements asked, processor tags computed from them; gold: elements "
-                "from atrium_vocab.COLLECTIONS['page-category'], tags and primary from the hub's "
-                "'What each category suggests doing next'"
-            ),
-            "questions": content,
-            "route_elements": {route: list(elements) for route, elements in ROUTE_ELEMENTS.items()},
+        PROCESSOR_SET_FILE: {
+            **header("page_processors", "form"),
+            "sources": [
+                {
+                    **scheme,
+                    "description": (
+                        "the elements' gold from the scheme's collections; the processors' gold from the hub's "
+                        "'What each category suggests doing next'"
+                    ),
+                }
+            ],
+            "views": {VIEW: page_view(processor_questions())},
+            "suggested_processors": {
+                "note": SUGGESTED_NOTE,
+                "elements": {processor: list(elements) for processor, elements in PROCESSOR_ELEMENTS.items()},
+            },
             "gold": {
                 "elements": element_gold(),
-                "routes": {route: list(labels) for route, labels in ROUTE_GOLD.items()},
-                "primary_route": {label: list(routes) for label, routes in PRIMARY_GOLD.items()},
+                "processors": {processor: list(labels) for processor, labels in PROCESSOR_GOLD.items()},
+                "primary_processor": {label: list(processors) for label, processors in PRIMARY_GOLD.items()},
             },
-            "schema_digest": dc.schema_digest(content),
         },
         CONDITION_SET_FILE: {
-            "name": "page_condition",
-            "version": 1,
-            **common,
-            "source": "#58 plan, B4 (2026-11-08): defects by aspect, orientation, three condition scores",
-            "questions": condition,
+            **header("page_condition", "condition"),
+            "sources": [
+                {
+                    "name": "decide_pages.py",
+                    "path": "decide_pages.py",
+                    "description": "the defects by aspect, the orientation and the three condition scores (#58, B4)",
+                }
+            ],
+            "views": {VIEW: page_view(condition_questions())},
             "aspects": {aspect: list(group) for aspect, group in DEFECTS.items()},
             "score_range": [0, SCORE_MAX],
             "gold": {
@@ -368,7 +461,6 @@ def question_sets() -> Dict[Path, Dict[str, Any]]:
                 "synthetic_from": "data_scripts/degrade_pages.py",
                 "annotation_only": [d for d in DEFECT_IDS if d not in SYNTHETIC_DEFECTS] + list(SCORES),
             },
-            "schema_digest": dc.schema_digest(condition),
         },
     }
 
@@ -497,28 +589,209 @@ def top_n(probabilities: Mapping[str, float], n: int = 3) -> List[str]:
 
 # ── the run ───────────────────────────────────────────────────────────────────────────────────
 
+
+def _relative(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def sha512_file(path: Path) -> str:
+    """SHA-512 of a file's bytes, read in blocks."""
+    digest = hashlib.sha512()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def answers_path(out_dir: Path, name: str) -> Path:
+    """Where a run writes its answers to set *name*: ``<name>.v<N>.page.answers.jsonl``."""
+    return Path(out_dir) / f"{name}.v{SET_VERSIONS[name]}.{VIEW}.answers.jsonl"
+
+
+def answer_json(answer: dc.Answer, offered: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """One answer as ``decisions/answers.schema.json`` keeps it: the probabilities and what they give."""
+    if answer.type == "choice":
+        out: Dict[str, Any] = {"choice": answer.choice, "probabilities": dict(answer.probabilities)}
+        if offered is not None:
+            out["offered"] = list(offered)
+        return out
+    if answer.type == "score":
+        return {"score": round(float(answer.score), 4), "probabilities": dict(answer.probabilities)}
+    return {"p_true": answer.p_true}
+
+
+def answers_document(subject: Mapping[str, Any], name: str, rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """One subject's answers to set *name* (``decisions/answers.schema.json``)."""
+    return {
+        "format": ANSWERS_FORMAT,
+        "subject": dict(subject),
+        "set": {"name": name, "version": SET_VERSIONS[name], "view": VIEW},
+        "pages": [dict(row) for row in rows],
+    }
+
+
+@dataclass
+class PageOutcome:
+    """One page: the request sent (``None`` when none was), the answers per set, why the page was
+    asked when not every page is, and why it failed."""
+
+    decision: Optional[dc.Decision] = None
+    answers: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    selected_by: List[str] = field(default_factory=list)
+    failure: Optional[str] = None
+
+
+def decide_page(
+    client: dc.DecisionClient,
+    task: str,
+    path: Path,
+    max_side: int,
+    cnn: Optional[Mapping[str, float]] = None,
+    tau: Optional[float] = None,
+) -> PageOutcome:
+    """Ask the model about one page. Never raises for a server problem: the outcome carries it."""
+    offered: Optional[List[str]] = None
+    selected_by: List[str] = []
+    if task == "b2":
+        if cnn is None:
+            return PageOutcome(failure="no row in the classifier's table")
+        if cnn[top_n(cnn, 1)[0]] >= tau:
+            return PageOutcome()  # not selected: the classifier's answer stands
+        offered, selected_by = top_n(cnn, 3), ["below_tau"]
+        questions = page_questions(offered)
+    else:
+        questions = task_questions(task)
+    d = client.decide(PAGE_STATE, questions, images=[path], max_side=max_side)
+    if not d.ok:
+        return PageOutcome(decision=d, failure=f"{d.status}: {d.error or 'no answer'}")
+    answers = {
+        name: {qid: answer_json(d.answers[qid], offered) for qid in SET_QUESTIONS[name]()} for name in TASK_SETS[task]
+    }
+    return PageOutcome(decision=d, answers=answers, selected_by=selected_by)
+
+
+@dataclass
+class RunOutcome:
+    """What one run did. The requests' statuses, latencies and input tokens are this run's only."""
+
+    statuses: Counter = field(default_factory=Counter)
+    latencies: List[float] = field(default_factory=list)
+    tokens: List[float] = field(default_factory=list)
+    answered: int = 0
+    not_selected: int = 0
+    resumed: int = 0
+    failed: List[Tuple[Path, str]] = field(default_factory=list)
+    written: List[Path] = field(default_factory=list)
+
+
+def done_items(out_dir: Path, task: str) -> set:
+    """The images every set of *task* already has answers for in *out_dir* (``--resume``)."""
+    per_set = []
+    for name in TASK_SETS[task]:
+        items = set()
+        path = answers_path(out_dir, name)
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    items.add(json.loads(line)["subject"]["item"])
+        per_set.append(items)
+    return set.intersection(*per_set) if per_set else set()
+
+
+def run(
+    client: dc.DecisionClient,
+    task: str,
+    pages: Sequence[Page],
+    max_side: int,
+    out_dir: Path,
+    *,
+    dataset: str = DATASET_PID,
+    resume: bool = False,
+    cnn_raw: Optional[Mapping[Tuple[str, str], Mapping[str, float]]] = None,
+    tau: Optional[float] = None,
+    progress: bool = True,
+) -> RunOutcome:
+    """Ask about every page at one image size; each answer is appended to its set's answers file as
+    it comes. A failed page gets no answers and the run goes on."""
+    out_dir = Path(out_dir)
+    paths = [answers_path(out_dir, name) for name in TASK_SETS[task]]
+    if not resume and any(path.exists() for path in paths):
+        raise SystemExit(f"{out_dir} already holds answers; pass --resume to continue them or choose another --out-dir")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    done = done_items(out_dir, task) if resume else set()
+    outcome = RunOutcome(written=paths)
+    handles = {name: path.open("a", encoding="utf-8") for name, path in zip(TASK_SETS[task], paths)}
+    try:
+        for index, (path, _label) in enumerate(pages, start=1):
+            if path.name in done:
+                outcome.resumed += 1
+                continue
+            cnn = cnn_raw.get(page_key(path)) if cnn_raw is not None else None
+            page = decide_page(client, task, path, max_side, cnn, tau)
+            d = page.decision
+            if d is not None:
+                outcome.statuses[d.status] += 1
+                if d.ok and d.latency_ms is not None:
+                    outcome.latencies.append(float(d.latency_ms))
+                if d.input_tokens is not None:
+                    outcome.tokens.append(float(d.input_tokens))
+            if page.failure:
+                outcome.failed.append((path, page.failure))
+                shown = page.failure
+            elif not page.answers:
+                outcome.not_selected += 1
+                shown = "not selected"
+            else:
+                subject = {"dataset": dataset, "item": path.name, "sha512": sha512_file(path)}
+                row: Dict[str, Any] = {"page_index": 1}
+                if page.selected_by:
+                    row["selected_by"] = list(page.selected_by)
+                for name, answers in page.answers.items():
+                    document = answers_document(subject, name, [{**row, "answers": answers}])
+                    handles[name].write(json.dumps(document, ensure_ascii=False) + "\n")
+                    handles[name].flush()
+                outcome.answered += 1
+                shown = "answered"
+            if progress:
+                print(f"[{index}/{len(pages)}] {path.name}: {shown}", flush=True)
+    finally:
+        for handle in handles.values():
+            handle.close()
+    return outcome
+
+
+# ── the evaluation table, rebuilt from the answers ────────────────────────────────────────────
+
+
+def read_answers(out_dir: Path, task: str) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """``item -> set name -> its page row`` from the answers files of *task* in *out_dir*."""
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for name in TASK_SETS[task]:
+        path = answers_path(out_dir, name)
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                document = json.loads(line)
+                out.setdefault(document["subject"]["item"], {})[name] = document["pages"][0]
+    return out
+
+
 BASE_COLUMNS = ["FILE", "PAGE", "TRUE"]
 VARIANT_COLUMNS = ["VARIANT", "LEVEL", "SOURCE"]
-TAIL_COLUMNS = [
-    "status",
-    "error",
-    "latency_ms",
-    "input_tokens",
-    "attempts",
-    "schema_digest",
-    "max_side",
-    "image",
-]
 INDEX_COLUMNS = ["paper_index", "content_index", "capture_index", "damage_index"]
 
 
-def content_columns() -> List[str]:
-    """The B3 columns of a row: each element and each computed tag with its gold, then the primary
-    processor, its probabilities, its gold and its lane."""
+def processor_columns() -> List[str]:
+    """The B3 columns of a row: each element and each suggested processor with its gold, then the
+    primary processor, its probabilities, its gold and its lane."""
     elements = [col for element in ELEMENTS for col in (f"P_{element}", f"GOLD_{element}")]
-    routes = [col for route in ROUTES for col in (f"P_route_{route}", f"GOLD_route_{route}")]
-    primary = ["primary_route"] + [f"P_primary_{route}" for route in ROUTES] + ["GOLD_primary", "lane"]
-    return elements + routes + primary
+    processors = [col for p in PROCESSORS for col in (f"P_processor_{p}", f"GOLD_processor_{p}")]
+    primary = ["primary_processor"] + [f"P_primary_{p}" for p in PROCESSORS] + ["GOLD_primary", "lane"]
+    return elements + processors + primary
 
 
 def condition_columns() -> List[str]:
@@ -531,35 +804,21 @@ def condition_columns() -> List[str]:
 
 
 def columns_for(task: str) -> List[str]:
-    """The header of a *task*'s ``DECIDE_RAW`` table. One fixed list per task, so a resumed run
-    appends rows under the header it started with."""
+    """The header of a *task*'s ``DECIDE_RAW.csv``. ``ITEM`` names the image the answers are about."""
     if task in ("b3", "b4", "triage"):
-        middle = (content_columns() if task in ("b3", "triage") else []) + (
+        middle = (processor_columns() if task in ("b3", "triage") else []) + (
             condition_columns() if task in ("b4", "triage") else []
         )
-        return BASE_COLUMNS + VARIANT_COLUMNS + middle + TAIL_COLUMNS
+        return BASE_COLUMNS + VARIANT_COLUMNS + middle + ["ITEM"]
     probs = [f"P_{label}" for label in CATEGORIES]
     extra = ["CNN_CLASS", "CNN_SCORE", "deferred", "options"] if task == "b2" else []
-    return BASE_COLUMNS + ["CLASS-1"] + extra + probs + ["confidence", "lane"] + TAIL_COLUMNS
+    return BASE_COLUMNS + ["CLASS-1"] + extra + probs + ["confidence", "lane", "ITEM"]
 
 
 def _lane(p: Optional[float], accept_at: Optional[float], review_below: Optional[float]) -> str:
     if p is None or accept_at is None or review_below is None:
         return ""
     return dc.lane(p, accept_at, review_below)
-
-
-def _decision_fields(d: dc.Decision, max_side: int, image: str) -> Dict[str, Any]:
-    return {
-        "status": d.status,
-        "error": d.error or "",
-        "latency_ms": d.latency_ms if d.latency_ms is not None else "",
-        "input_tokens": d.input_tokens if d.input_tokens is not None else "",
-        "attempts": d.attempts,
-        "schema_digest": d.schema_digest,
-        "max_side": max_side,
-        "image": image,
-    }
 
 
 def _mean(values: Sequence[float]) -> Optional[float]:
@@ -577,48 +836,65 @@ def damage_indices(p_defects: Mapping[str, float]) -> Dict[str, Optional[float]]
     return out
 
 
-def content_fields(
-    d: dc.Decision, true_label: str, accept_at: Optional[float], review_below: Optional[float]
+def category_fields(
+    answers: Mapping[str, Any], accept_at: Optional[float] = None, review_below: Optional[float] = None
 ) -> Dict[str, Any]:
-    """The B3 part of a row: elements, the computed tags, the primary processor, and their gold."""
+    """The B1/B2 part of a row: the chosen label, every label's probability, the confidence, the lane."""
+    answer = answers["page_category"]
+    confidence = max(answer["probabilities"].values())
+    row: Dict[str, Any] = {"CLASS-1": answer["choice"]}
+    for label in CATEGORIES:
+        row[f"P_{label}"] = answer["probabilities"].get(label, "")
+    row["confidence"] = confidence
+    row["lane"] = _lane(confidence, accept_at, review_below)
+    return row
+
+
+def processor_fields(
+    answers: Mapping[str, Any],
+    true_label: str,
+    accept_at: Optional[float] = None,
+    review_below: Optional[float] = None,
+) -> Dict[str, Any]:
+    """The B3 part of a row: elements, the suggested processors, the primary processor, and their gold."""
     table = element_gold()
     row: Dict[str, Any] = {}
     p_elements: Dict[str, float] = {}
     for element in ELEMENTS:
-        answer = d.answers.get(element)
-        if answer is not None and answer.p_true is not None:
-            p_elements[element] = answer.p_true
+        answer = answers.get(element)
+        if answer is not None and answer.get("p_true") is not None:
+            p_elements[element] = float(answer["p_true"])
         row[f"P_{element}"] = p_elements.get(element, "")
         row[f"GOLD_{element}"] = gold_of(table, element, true_label)
-    for route, elements in ROUTE_ELEMENTS.items():
+    for processor, elements in PROCESSOR_ELEMENTS.items():
         known = [p_elements[e] for e in elements if e in p_elements]
-        row[f"P_route_{route}"] = round(max(known), 4) if len(known) == len(elements) else ""
-        row[f"GOLD_route_{route}"] = int(true_label in ROUTE_GOLD[route])
-    primary = d.answers.get("primary_route")
-    row["primary_route"] = primary.choice if primary else ""
-    for route in ROUTES:
-        row[f"P_primary_{route}"] = primary.probabilities.get(route, "") if primary else ""
+        row[f"P_processor_{processor}"] = round(max(known), 4) if len(known) == len(elements) else ""
+        row[f"GOLD_processor_{processor}"] = int(true_label in PROCESSOR_GOLD[processor])
+    primary = answers.get("primary_processor")
+    row["primary_processor"] = primary["choice"] if primary else ""
+    for processor in PROCESSORS:
+        row[f"P_primary_{processor}"] = primary["probabilities"].get(processor, "") if primary else ""
     row["GOLD_primary"] = "|".join(PRIMARY_GOLD.get(true_label, ()))
-    row["lane"] = _lane(primary.confidence if primary else None, accept_at, review_below)
+    row["lane"] = _lane(max(primary["probabilities"].values()) if primary else None, accept_at, review_below)
     return row
 
 
-def condition_fields(d: dc.Decision) -> Dict[str, Any]:
+def condition_fields(answers: Mapping[str, Any]) -> Dict[str, Any]:
     """The B4 part of a row: defects, orientation, the three scores and the check indices."""
     row: Dict[str, Any] = {}
     p_defects: Dict[str, float] = {}
     for defect in DEFECT_IDS:
-        answer = d.answers.get(defect)
-        if answer is not None and answer.p_true is not None:
-            p_defects[defect] = answer.p_true
+        answer = answers.get(defect)
+        if answer is not None and answer.get("p_true") is not None:
+            p_defects[defect] = float(answer["p_true"])
         row[f"P_{defect}"] = p_defects.get(defect, "")
-    orientation = d.answers.get("orientation")
-    row["orientation"] = orientation.choice if orientation else ""
+    orientation = answers.get("orientation")
+    row["orientation"] = orientation["choice"] if orientation else ""
     for option in ORIENTATIONS:
-        row[f"P_orient_{option}"] = orientation.probabilities.get(option, "") if orientation else ""
+        row[f"P_orient_{option}"] = orientation["probabilities"].get(option, "") if orientation else ""
     for qid in SCORES:
-        answer = d.answers.get(qid)
-        row[f"E_{qid}"] = answer.score if answer is not None and answer.score is not None else ""
+        answer = answers.get(qid)
+        row[f"E_{qid}"] = answer["score"] if answer is not None else ""
     overall = row["E_overall_damage"]
     row["damage_score"] = round(float(overall) / SCORE_MAX, 4) if overall != "" else ""
     if len(p_defects) == len(DEFECT_IDS):
@@ -628,124 +904,69 @@ def condition_fields(d: dc.Decision) -> Dict[str, Any]:
     return row
 
 
-def decide_page(
-    client: dc.DecisionClient,
-    task: str,
-    path: Path,
-    true_label: str,
-    max_side: int,
-    image_label: str,
-    cnn: Optional[Mapping[str, float]] = None,
-    tau: Optional[float] = None,
-    accept_at: Optional[float] = None,
-    review_below: Optional[float] = None,
-    variant: Optional[Mapping[str, str]] = None,
-) -> Dict[str, Any]:
-    """One output row. Never raises for a server or input problem: the row carries the status."""
-    file_id, page = page_key(Path(variant["_source_path"]) if variant else path)
-    row: Dict[str, Any] = {"FILE": file_id, "PAGE": page, "TRUE": true_label}
-
-    if task in ("b3", "b4", "triage"):
-        row.update({k: v for k, v in (variant or {}).items() if not k.startswith("_")})
-        d = client.decide(PAGE_STATE, task_questions(task), images=[path], max_side=max_side)
-        if task in ("b3", "triage"):
-            row.update(content_fields(d, true_label, accept_at, review_below))
-        if task in ("b4", "triage"):
-            row.update(condition_fields(d))
-        row.update(_decision_fields(d, max_side, image_label))
-        return row
-
-    offered = list(CATEGORIES)
-    if task == "b2":
-        if cnn is None:
-            row.update({"CLASS-1": "", "CNN_CLASS": "", "CNN_SCORE": "", "deferred": 0, "options": ""})
-            row.update(
-                _decision_fields(dc.Decision("rejected", "", error="no CNN row for this page"), max_side, image_label)
-            )
-            return row
-        cnn_class = top_n(cnn, 1)[0]
-        row.update({"CNN_CLASS": cnn_class, "CNN_SCORE": round(cnn[cnn_class], 4), "CLASS-1": cnn_class})
-        if cnn[cnn_class] >= tau:
-            row.update({"deferred": 0, "options": "", "confidence": "", "lane": ""})
-            row.update(_decision_fields(dc.Decision("not_requested", ""), max_side, image_label))
-            return row
-        offered = top_n(cnn, 3)
-        row.update({"deferred": 1, "options": "|".join(offered)})
-
-    d = client.decide(PAGE_STATE, page_questions(offered), images=[path], max_side=max_side)
-    answer = d.answers.get("page_category")
-    if answer:
-        row["CLASS-1"] = answer.choice
-        for label in CATEGORIES:
-            row[f"P_{label}"] = answer.probabilities.get(label, "")
-        row["confidence"] = answer.confidence
-        row["lane"] = _lane(answer.confidence, accept_at, review_below)
-    else:
-        row.setdefault("CLASS-1", "")  # b2 keeps the CNN's answer when the decision failed
-        row["confidence"] = ""
-        row["lane"] = ""
-    row.update(_decision_fields(d, max_side, image_label))
-    return row
-
-
-def _done_keys(out: Path) -> set:
-    if not out.is_file():
-        return set()
-    with out.open(newline="", encoding="utf-8") as handle:
-        return {(r["image"], str(r["max_side"])) for r in csv.DictReader(handle)}
-
-
-def run(
-    client: dc.DecisionClient,
+def table_rows(
     task: str,
     pages: Sequence[Page],
-    max_sides: Sequence[int],
-    out: Path,
-    resume: bool = False,
+    answers: Mapping[str, Mapping[str, Mapping[str, Any]]],
     cnn_raw: Optional[Mapping[Tuple[str, str], Mapping[str, float]]] = None,
     tau: Optional[float] = None,
+    variants: Optional[Mapping[Path, Mapping[str, str]]] = None,
     accept_at: Optional[float] = None,
     review_below: Optional[float] = None,
-    limit: Optional[int] = None,
-    progress: bool = True,
-    variants: Optional[Mapping[Path, Mapping[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Decide every page at every image size; rows are appended to *out* as they come."""
-    columns = columns_for(task)
-    done = _done_keys(out) if resume else set()
-    if out.exists() and not resume:
-        raise SystemExit(f"{out} exists; pass --resume to continue it or choose another --out")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not out.exists()
+    """The evaluation rows of *pages*, in their order, from the answers (``read_answers``), the
+    classifier's table (b2) and the true labels. A page with no answers yet has no row; in b2 a page
+    the classifier was sure of keeps its answer, ``deferred`` 0."""
     rows: List[Dict[str, Any]] = []
-    jobs = [(path, label, side) for side in max_sides for path, label in pages]
-    if limit:
-        jobs = jobs[:limit]
-    with out.open("a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
-        if new_file:
-            writer.writeheader()
-        for index, (path, label, side) in enumerate(jobs, start=1):
-            image_label = _relative(path)
-            if (image_label, str(side)) in done:
+    for path, label in pages:
+        got = answers.get(path.name, {})
+        variant = (variants or {}).get(path)
+        file_id, page = page_key(Path(variant["_source_path"]) if variant else path)
+        row: Dict[str, Any] = {"FILE": file_id, "PAGE": page, "TRUE": label}
+        if task in ("b1", "b2"):
+            if task == "b2":
+                cnn = (cnn_raw or {}).get(page_key(path))
+                if cnn is None:
+                    continue
+                cnn_class = top_n(cnn, 1)[0]
+                row.update({"CNN_CLASS": cnn_class, "CNN_SCORE": round(cnn[cnn_class], 4)})
+                if cnn[cnn_class] >= tau:
+                    rows.append({**row, "CLASS-1": cnn_class, "deferred": 0, "options": "", "ITEM": path.name})
+                    continue
+                if "page_category" not in got:
+                    continue
+                offered = got["page_category"]["answers"]["page_category"].get("offered") or []
+                row.update({"deferred": 1, "options": "|".join(offered)})
+            elif "page_category" not in got:
                 continue
-            cnn = cnn_raw.get(page_key(path)) if cnn_raw is not None else None
-            variant = variants.get(path) if variants else None
-            row = decide_page(client, task, path, label, side, image_label, cnn, tau, accept_at, review_below, variant)
-            writer.writerow(row)
-            handle.flush()
-            rows.append(row)
-            if progress:
-                shown = row.get("CLASS-1", row.get("primary_route", row.get("damage_score", "")))
-                print(f"[{index}/{len(jobs)}] {image_label} @{side}: {row['status']} {shown}", flush=True)
+            row.update(category_fields(got["page_category"]["answers"], accept_at, review_below))
+        else:
+            if any(name not in got for name in TASK_SETS[task]):
+                continue
+            row.update({k: v for k, v in (variant or {}).items() if not k.startswith("_")})
+            if "page_processors" in got:
+                row.update(processor_fields(got["page_processors"]["answers"], label, accept_at, review_below))
+            if "page_condition" in got:
+                row.update(condition_fields(got["page_condition"]["answers"]))
+        row["ITEM"] = path.name
+        rows.append(row)
     return rows
 
 
-def _relative(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(REPO_ROOT))
-    except ValueError:
-        return str(path)
+def write_table(out_dir: Path, task: str, rows: Sequence[Mapping[str, Any]]) -> Path:
+    """``DECIDE_RAW.csv`` in *out_dir*, rewritten whole: a view of the answers, never appended to."""
+    path = Path(out_dir) / TABLE_NAME
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns_for(task), extrasaction="ignore", restval="")
+        writer.writeheader()
+        writer.writerows(rows)
+    return path
+
+
+def read_rows(path: Path) -> List[Dict[str, str]]:
+    """Every row of a ``DECIDE_RAW.csv``, as strings."""
+    with path.open(newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
 
 
 # ── summary ───────────────────────────────────────────────────────────────────────────────────
@@ -811,8 +1032,9 @@ def binary_scores(pairs: Sequence[Tuple[float, str]], threshold: float = 0.5) ->
     }
 
 
-def summarise_content(ok: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """B3 figures: per element and tag against the label-implied gold, and the primary processor."""
+def summarise_processors(ok: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """B3 figures: per element and suggested processor against the label-implied gold, and the
+    primary processor."""
     elements = {
         e: binary_scores([(float(r[f"P_{e}"]), str(r[f"GOLD_{e}"])) for r in ok if _num(r.get(f"P_{e}")) is not None])
         for e in ELEMENTS
@@ -820,29 +1042,29 @@ def summarise_content(ok: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     for e in ELEMENTS:
         values = [float(r[f"P_{e}"]) for r in ok if _num(r.get(f"P_{e}")) is not None]
         elements[e]["rate"] = round(sum(v >= 0.5 for v in values) / len(values), 4) if values else None
-    routes = {
-        route: binary_scores(
+    processors = {
+        p: binary_scores(
             [
-                (float(r[f"P_route_{route}"]), str(r[f"GOLD_route_{route}"]))
+                (float(r[f"P_processor_{p}"]), str(r[f"GOLD_processor_{p}"]))
                 for r in ok
-                if _num(r.get(f"P_route_{route}")) is not None
+                if _num(r.get(f"P_processor_{p}")) is not None
             ]
         )
-        for route in ROUTES
+        for p in PROCESSORS
     }
-    full = [r for r in ok if all(_num(r.get(f"P_route_{route}")) is not None for route in ROUTES)]
+    full = [r for r in ok if all(_num(r.get(f"P_processor_{p}")) is not None for p in PROCESSORS)]
     exact = sum(
-        all((float(r[f"P_route_{route}"]) >= 0.5) == (str(r[f"GOLD_route_{route}"]) == "1") for route in ROUTES)
+        all((float(r[f"P_processor_{p}"]) >= 0.5) == (str(r[f"GOLD_processor_{p}"]) == "1") for p in PROCESSORS)
         for r in full
     )
-    answered = [r for r in ok if r.get("primary_route")]
-    primary_hits = sum(r["primary_route"] in str(r.get("GOLD_primary", "")).split("|") for r in answered)
+    answered = [r for r in ok if r.get("primary_processor")]
+    primary_hits = sum(r["primary_processor"] in str(r.get("GOLD_primary", "")).split("|") for r in answered)
     return {
         "elements": elements,
-        "routes": routes,
-        "exact_route_set": round(exact / len(full), 4) if full else None,
+        "processors": processors,
+        "exact_processor_set": round(exact / len(full), 4) if full else None,
         "primary_accuracy": round(primary_hits / len(answered), 4) if answered else None,
-        "primary_counts": dict(Counter(r["primary_route"] for r in answered)),
+        "primary_counts": dict(Counter(r["primary_processor"] for r in answered)),
     }
 
 
@@ -874,14 +1096,14 @@ def summarise_condition(ok: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     degraded = [r for r in ok if r.get("VARIANT") and r["VARIANT"] != "original"]
     if not degraded:
         return out
-    originals = {(r.get("SOURCE"), str(r["max_side"])): r for r in ok if r.get("VARIANT") == "original"}
+    originals = {r.get("SOURCE"): r for r in ok if r.get("VARIANT") == "original"}
     injected: Dict[str, Any] = {}
     for defect in sorted({r["VARIANT"] for r in degraded}):
         rows = [r for r in degraded if r["VARIANT"] == defect]
         column = f"P_{defect}"
         deltas, after, before = [], [], []
         for r in rows:
-            base = originals.get((r.get("SOURCE"), str(r["max_side"])))
+            base = originals.get(r.get("SOURCE"))
             p_after = _num(r.get(column))
             if p_after is None:
                 continue
@@ -917,55 +1139,77 @@ def summarise_condition(ok: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
 
 
 def summarise(task: str, rows: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Accuracy and operational figures of one table (all rows of it, resumed ones included)."""
+    """The task's figures over the evaluation table (every page answered so far, resumed runs included)."""
     rows = list(rows)
-    statuses = Counter(str(r["status"]) for r in rows)
-    out: Dict[str, Any] = {"task": task, "rows": len(rows), "statuses": dict(statuses), "by_max_side": {}}
-    for side in sorted({str(r["max_side"]) for r in rows}, key=int):
-        part = [r for r in rows if str(r["max_side"]) == side]
-        latencies = [float(r["latency_ms"]) for r in part if r["status"] == "ok" and r["latency_ms"] not in ("", None)]
-        tokens = [float(r["input_tokens"]) for r in part if r["input_tokens"] not in ("", None)]
-        entry: Dict[str, Any] = {
-            "rows": len(part),
-            "latency_ms_p50": _pct(latencies, 0.5),
-            "latency_ms_p95": _pct(latencies, 0.95),
-            "input_tokens_mean": round(statistics.fmean(tokens), 1) if tokens else None,
-        }
-        if task in ("b1", "b2"):
-            answered = [r for r in part if r.get("CLASS-1")]
-            entry["top1"] = (
-                round(sum(r["CLASS-1"] == r["TRUE"] for r in answered) / len(answered), 4) if answered else None
-            )
-        if task == "b2":
-            deferred = [r for r in part if str(r.get("deferred")) == "1"]
-            fixed = sum(r["CNN_CLASS"] != r["TRUE"] and r["CLASS-1"] == r["TRUE"] for r in deferred)
-            broken = sum(r["CNN_CLASS"] == r["TRUE"] and r["CLASS-1"] != r["TRUE"] for r in deferred)
-            cnn_rows = [r for r in part if r.get("CNN_CLASS")]
-            entry.update(
-                {
-                    "deferred": len(deferred),
-                    "fixed": fixed,
-                    "broken": broken,
-                    "mcnemar_p": round(dc.mcnemar_exact(fixed, broken), 6),
-                    "cnn_top1": round(sum(r["CNN_CLASS"] == r["TRUE"] for r in cnn_rows) / len(cnn_rows), 4)
-                    if cnn_rows
-                    else None,
-                }
-            )
-        ok = [r for r in part if r["status"] == "ok"]
-        if task in ("b3", "triage"):
-            entry["content"] = summarise_content(ok)
-        if task in ("b4", "triage"):
-            entry["condition"] = summarise_condition(ok)
-        out["by_max_side"][side] = entry
+    out: Dict[str, Any] = {"task": task, "rows": len(rows)}
+    if task in ("b1", "b2"):
+        answered = [r for r in rows if r.get("CLASS-1")]
+        out["top1"] = round(sum(r["CLASS-1"] == r["TRUE"] for r in answered) / len(answered), 4) if answered else None
+    if task == "b2":
+        deferred = [r for r in rows if str(r.get("deferred")) == "1"]
+        fixed = sum(r["CNN_CLASS"] != r["TRUE"] and r["CLASS-1"] == r["TRUE"] for r in deferred)
+        broken = sum(r["CNN_CLASS"] == r["TRUE"] and r["CLASS-1"] != r["TRUE"] for r in deferred)
+        cnn_rows = [r for r in rows if r.get("CNN_CLASS")]
+        out.update(
+            {
+                "deferred": len(deferred),
+                "fixed": fixed,
+                "broken": broken,
+                "mcnemar_p": round(dc.mcnemar_exact(fixed, broken), 6),
+                "cnn_top1": round(sum(r["CNN_CLASS"] == r["TRUE"] for r in cnn_rows) / len(cnn_rows), 4)
+                if cnn_rows
+                else None,
+            }
+        )
+    if task in ("b3", "triage"):
+        out["processors"] = summarise_processors(rows)
+    if task in ("b4", "triage"):
+        out["condition"] = summarise_condition(rows)
     return out
 
 
-def read_rows(path: Path) -> List[Dict[str, str]]:
-    """Every row of a ``DECIDE_RAW`` table, as strings: the summary reads the whole table back, so
-    rows from earlier runs of a ``--resume`` count too."""
-    with path.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
+def run_figures(outcome: RunOutcome) -> Dict[str, Any]:
+    """This run's requests: how many, their statuses, latency and input tokens, and the pages answered,
+    not selected, resumed and failed. Measured here and kept here only: no answer carries them."""
+    return {
+        "requests": sum(outcome.statuses.values()),
+        "statuses": dict(outcome.statuses),
+        "answered": outcome.answered,
+        "not_selected": outcome.not_selected,
+        "resumed": outcome.resumed,
+        "failed": len(outcome.failed),
+        "latency_ms_p50": _pct(outcome.latencies, 0.5),
+        "latency_ms_p95": _pct(outcome.latencies, 0.95),
+        "input_tokens_mean": round(statistics.fmean(outcome.tokens), 1) if outcome.tokens else None,
+    }
+
+
+def selection(
+    task: str,
+    per_label: Optional[int] = None,
+    seed: int = 420,
+    tau: Optional[float] = None,
+    limit: Optional[int] = None,
+    degradations: bool = False,
+) -> Dict[str, str]:
+    """The selection rule and its statement, for the paradata ``parameters``: a page without answers
+    was not selected (or failed, and is then listed among the skipped files)."""
+    if degradations:
+        rule, statement = "manifest", "every image of the degradation manifest, the originals and their copies"
+    elif per_label:
+        rule, statement = "per_label", f"at most {per_label} pages per category, drawn with seed {seed}"
+    else:
+        rule, statement = "all", "every page of the input"
+    if task == "b2":
+        rule = f"{rule}+below_tau"
+        statement += (
+            f"; of these, the pages whose top-1 probability in the classifier's table is below τ = {tau}, offered its "
+            "top 3, the others keeping the classifier's category"
+        )
+    if limit:
+        statement += f"; only the first {limit}"
+    statement += "; a page without an answer was not selected, or failed and is listed among the skipped files"
+    return {"rule": rule, "statement": statement}
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────────────────────
@@ -979,8 +1223,9 @@ SERVED_ON = ("cluster-job", "ufal-endpoint", "local", "other")
 
 
 def served_on(url: Optional[str], given: Optional[str] = None) -> str:
-    """Where the requests went, for the paradata (one of ``SERVED_ON``), never the URL itself: the
-    internal endpoint's host is not published. Without ``--served-on``, a loopback URL is ``local``."""
+    """Where the requests went, for the summary's ``this_run`` (one of ``SERVED_ON``), never the URL
+    itself: the internal endpoint's host is not published. Without ``--served-on``, a loopback URL is
+    ``local``. A fact of the run, not a setting that shaped the answers: not in the paradata `config`."""
     if given:
         return given
     from urllib.parse import urlsplit  # noqa: PLC0415
@@ -1012,14 +1257,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     source.add_argument("--per-label", type=int, help="at most N pages per label (the smoke set)")
     source.add_argument("--seed", type=int, default=420)
-    source.add_argument("--limit", type=int, help="stop after N requests")
-    parser.add_argument("--cnn-raw", type=Path, help="b2: the run.py --raw table of the same pages")
-    parser.add_argument("--tau", type=float, help="b2: defer pages whose CNN raw top-1 is below this")
-    parser.add_argument("--accept-at", type=float, help="lane threshold (set on dev)")
-    parser.add_argument("--review-below", type=float, help="lane threshold (set on dev)")
-    parser.add_argument(
-        "--max-side", type=int, action="append", help="image long side in px (repeatable; default 1024)"
+    source.add_argument("--limit", type=int, help="only the first N pages")
+    source.add_argument(
+        "--dataset",
+        help=f"the dataset the images belong to, as each answer names it (default {DATASET_PID}; "
+        f"with --degradations: {SYNTHETIC_DATASET!r})",
     )
+    parser.add_argument("--cnn-raw", type=Path, help="b2: the run.py --raw table of the same pages")
+    parser.add_argument("--tau", type=float, help="b2: ask about the pages whose top-1 probability is below this")
+    parser.add_argument("--accept-at", type=float, help="lane threshold of the table (set on dev)")
+    parser.add_argument("--review-below", type=float, help="lane threshold of the table (set on dev)")
+    parser.add_argument("--max-side", type=int, default=1024, help="the image's long side in px, as sent")
     server = parser.add_argument_group("server")
     server.add_argument("--url", default=os.environ.get("DECISION_MODEL_URL"), help="($DECISION_MODEL_URL)")
     server.add_argument("--model", default=os.environ.get("DECISION_MODEL_NAME"), help="($DECISION_MODEL_NAME)")
@@ -1035,14 +1283,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--image-style", default="data_uri", choices=dc.IMAGE_STYLES, help="from decision_client --probe"
     )
     server.add_argument("--no-proxy", action="store_true")
-    parser.add_argument("--out", type=Path, help="the DECIDE_RAW table (default result/decide/<stamp>_...)")
-    parser.add_argument("--resume", action="store_true", help="continue --out, skipping pages already in it")
+    parser.add_argument(
+        "--out-dir", type=Path, help="where the run writes (default result/decide/<stamp>_<task>_<model>)"
+    )
+    parser.add_argument("--resume", action="store_true", help="continue --out-dir, asking only the pages still missing")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Check the arguments, run the task, write the table, its summary and the paradata; returns 0.
-    Usage errors exit 2 before any request is sent."""
+    """Check the arguments, ask about the pages, write the answers, the table, its summary and the
+    paradata. Returns 0, or 1 when a page failed; usage errors exit 2 before any request is sent."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.write_question_sets:
@@ -1056,15 +1306,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if (args.accept_at is None) != (args.review_below is None):
         parser.error("--accept-at and --review-below go together")
     if args.accept_at is not None:
-        # Checked here, before a page is read or a request is sent. decision_client.lane() refuses
-        # review_below > accept_at with a ValueError, but only on the first answer, after a paid
-        # model call, and decide_page() promises never to raise. A threshold outside [0, 1] (or
-        # NaN) is compared with a probability, so it would leave a lane empty without a word.
+        # Checked here, before a page is read or a request is sent: the table's lanes come from these,
+        # and a threshold outside [0, 1] (or NaN) would leave a lane empty without a word.
         for flag, value in (("--accept-at", args.accept_at), ("--review-below", args.review_below)):
             if not 0.0 <= value <= 1.0:
                 parser.error(f"{flag} {value} is outside [0, 1]")
         if args.review_below > args.accept_at:
             parser.error(f"--review-below ({args.review_below}) must not exceed --accept-at ({args.accept_at})")
+    if args.max_side < 1:
+        parser.error("--max-side must be a positive number of pixels")
     variants = None
     if args.degradations:
         if args.task not in ("b3", "b4", "triage"):
@@ -1078,11 +1328,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pages = pages_from_folds(args.folds_csv, args.fold, args.part, args.root)
     else:
         parser.error("give --dir, --degradations, or --folds_csv with --root")
+    listed = len(pages)
     if args.per_label:
         pages = sample_per_label(pages, args.per_label, args.seed)
+    drawn_out = listed - len(pages)  # the paradata's `limits` note (sampled)
+    if args.limit:
+        pages = pages[: args.limit]
     if not pages:
         parser.error("no pages found")
-    max_sides = args.max_side or [1024]
 
     client = dc.DecisionClient(
         args.url,
@@ -1094,72 +1347,100 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     if not client.endpoint or not client.model:
         parser.error("set --url/--model (or DECISION_MODEL_URL/DECISION_MODEL_NAME)")
-    if args.resume and not args.out:
-        parser.error("--resume needs --out")
+    if args.resume and not args.out_dir:
+        parser.error("--resume needs --out-dir")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
-    out = args.out or REPO_ROOT / "result" / "decide" / f"{stamp}_{args.task}_{_slug(args.model)}_DECIDE_RAW.csv"
+    out_dir = args.out_dir or REPO_ROOT / "result" / "decide" / f"{stamp}_{args.task}_{_slug(args.model)}"
+    dataset = args.dataset or (SYNTHETIC_DATASET if args.degradations else DATASET_PID)
     cnn_raw = read_cnn_raw(args.cnn_raw) if args.task == "b2" else None
-    digest = dc.schema_digest(task_questions(args.task))
-    where = served_on(args.url, args.served_on)
 
     from atrium_paradata import ParadataLogger  # noqa: PLC0415
 
+    # Only what shaped the answers in `config` (atrium-project#84 decision 1); where the model was
+    # served is this run's fact, in the summary. The pages, the sets, the classifier's table and the
+    # manifest are `inputs` by file name and SHA-512 (decision 2).
     paradata = ParadataLogger(
         program="page-classification",
         config={
             "mode": f"decide_{args.task}",
             "decision_model": args.model,
             "decision_revision": args.model_revision,
-            "served_on": where,
-            "decision_schema_digest": digest,
             "image_style": args.image_style,
-            "max_side": max_sides,
-            "tau": args.tau,
-            "accept_at": args.accept_at,
-            "review_below": args.review_below,
-            "pages": len(pages),
-            "per_label": args.per_label,
-            "seed": args.seed,
-            "degradations": _relative(args.degradations) if args.degradations else None,
+            "max_side": args.max_side,
         },
-        paradata_dir=str(out.parent / "paradata"),
-        output_types=["csv"],
+        paradata_dir=str(Path(out_dir) / "paradata"),
+        output_types=["jsonl"],
         config_dir=str(REPO_ROOT / "setup"),
     )
     paradata.log_component("decision_model")
-    rows = run(
+    paradata.set_parameter(
+        "sets", [{"name": name, "version": SET_VERSIONS[name], "view": VIEW} for name in TASK_SETS[args.task]]
+    )
+    paradata.set_parameter("dataset", dataset)
+    paradata.set_parameter(
+        "selection",
+        selection(args.task, args.per_label, args.seed, args.tau, args.limit, bool(args.degradations)),
+    )
+    if drawn_out:
+        # Explicit sampling is recorded in `limits` (atrium-project#84 §4: sampled, never trimmed).
+        paradata.note_limit(
+            "per_label",
+            args.per_label,
+            "sampled",
+            drawn_out,
+            f"at most {args.per_label} pages per category were drawn with seed {args.seed} from the {listed} "
+            "pages listed; the rest were not selected",
+        )
+    if args.task == "b2":
+        paradata.set_parameter("tau", args.tau)
+    if args.accept_at is not None:
+        paradata.set_parameter("lanes", {"accept_at": args.accept_at, "review_below": args.review_below})
+    paradata.add_input_files(*(SET_FILES[name] for name in TASK_SETS[args.task]))
+    paradata.add_input_files(*(path for path, _ in pages))
+    for extra in (args.cnn_raw, args.degradations):
+        if extra:
+            paradata.add_input_files(extra)
+
+    outcome = run(
         client,
         args.task,
         pages,
-        max_sides,
-        out,
-        args.resume,
+        args.max_side,
+        Path(out_dir),
+        dataset=dataset,
+        resume=args.resume,
+        cnn_raw=cnn_raw,
+        tau=args.tau,
+    )
+    for path, reason in outcome.failed:
+        paradata.log_skip(str(path), reason)
+    rows = table_rows(
+        args.task,
+        pages,
+        read_answers(Path(out_dir), args.task),
         cnn_raw,
         args.tau,
+        variants,
         args.accept_at,
         args.review_below,
-        args.limit,
-        variants=variants,
     )
-    paradata.log_success("csv", len(rows))
-    all_rows = read_rows(out)
-    summary = summarise(args.task, all_rows)
+    table = write_table(Path(out_dir), args.task, rows)
+    summary = summarise(args.task, rows)
     summary.update(
         {
-            "model": args.model,
-            "model_revision": args.model_revision,
-            "served_on": where,
-            "schema_digest": digest,
-            "table": _relative(out),
+            "max_side": args.max_side,
+            "this_run": {"served_on": served_on(args.url, args.served_on), **run_figures(outcome)},
         }
     )
-    summary_path = out.with_suffix(".summary.json")
+    summary_path = Path(out_dir) / SUMMARY_NAME
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    paradata.finalize(
-        input_total=len(pages) * len(max_sides), processed_total=sum(r["status"] == "ok" for r in all_rows)
-    )
+    paradata.add_output_files(*(path for path in outcome.written if path.exists()), table, summary_path)
+    paradata.log_success("jsonl", outcome.answered)
+    paradata.finalize(input_total=len(pages), processed_total=outcome.answered + outcome.not_selected + outcome.resumed)
     print(json.dumps(summary, indent=2, ensure_ascii=False))
-    return 0
+    if outcome.failed:
+        print(f"{len(outcome.failed)} page(s) failed; --resume --out-dir {out_dir} asks them again", file=sys.stderr)
+    return 1 if outcome.failed else 0
 
 
 if __name__ == "__main__":

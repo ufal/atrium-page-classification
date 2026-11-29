@@ -18,9 +18,10 @@
 #   2. those pages out of the LINDAT zips (data_scripts/stage_fold_pages.py);
 #   3. the CNN baseline on them (run.py --eval --raw, CNN_REV, no training), for the cascade;
 #   4. the decision-model server in this job, as in decide_server_job.sh, and its probe;
-#   5. decide_pages.py, one table per task: b1 (the 11 labels), b2 (the cascade behind the CNN, below TAU, among its
-#      top 3), triage (content, processors and condition in one request); with DEGRADE=1 also b4 on graded copies of
-#      some of the sampled pages (data_scripts/degrade_pages.py);
+#   5. decide_pages.py, one run per task and image size, each in its own folder (answers, table, summary, paradata):
+#      b1 (the 11 labels), b2 (the cascade behind the CNN, below TAU, among its top 3), triage (elements, suggested
+#      processors and condition in one request); with DEGRADE=1 also b4 on graded copies of some of the sampled
+#      pages (data_scripts/degrade_pages.py);
 #   6. BRIEF.md: the headline figures of every task, the step log and the provenance.
 #
 # Output: result/decide/<stamp>_<model>_brief_<job id>/.
@@ -209,7 +210,7 @@ SAMPLED=$(( $(wc -l < "$OUT/sample.csv") - 1 ))
     echo "# Brief decision-model pass, job ${SLURM_JOB_ID:-local} on $(hostname), $(date -u +%FT%TZ)"
     echo "repo commit: $(git rev-parse HEAD) ($(git describe --tags --always --dirty 2>/dev/null))"
     echo "pages: $SAMPLED, at most $PER_LABEL per category of $FOLD $PART, seed $SEED, from $FOLDS_CSV"
-    echo "sample sha256: $(sha256sum "$OUT/sample.csv" | cut -d' ' -f1)"
+    echo "sample: sample.csv, SHA-512 $(sha512sum "$OUT/sample.csv" | cut -d' ' -f1)"
     echo "tasks: $TASKS$([[ "$DEGRADE" == 1 ]] && echo " + b4 on degraded copies ($DEGRADE_PER_LABEL per category)")"
     echo "max sides: $MAX_SIDES"
     wants b2 && echo "cnn: $CNN_REV ($CNN_FOLD), tau $TAU"
@@ -218,7 +219,7 @@ SAMPLED=$(( $(wc -l < "$OUT/sample.csv") - 1 ))
     if [[ "$MODEL" == strands ]]; then
         echo "server: strands-decider $("$STRANDS_VENV/bin/pip" show strands-decider 2>/dev/null | sed -n 's/^Version: //p')"
     else
-        echo "server: SGLang, $SIF ($(sha256sum "$SIF" | cut -c1-16))"
+        echo "server: SGLang, $(basename "$SIF"), SHA-512 $(sha512sum "$SIF" | cut -d' ' -f1)"
         nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
     fi
 } > "$OUT/PROVENANCE.md"
@@ -272,15 +273,14 @@ done
 step "probe" python3 decision_client.py --probe --no-proxy "${probe_args[@]}" --out "$OUT/probe.json"
 
 # ── 5. the zero-shot runs ─────────────────────────────────────────────────────────────────────────
-side_args=()
-for side in $MAX_SIDES; do
-    side_args+=(--max-side "$side")
-done
-decide() {  # decide <name> <decide_pages.py args...>: one task, one table in $OUT
+decide() {  # decide <name> <decide_pages.py args...>: one task, one run per image size, each in $OUT/<name>_<side>
     local name=$1
     shift
-    step "$name" python3 decide_pages.py --no-proxy --served-on cluster-job --model-revision "$REVISION" \
-        "${side_args[@]}" --out "$OUT/${name}_DECIDE_RAW.csv" "$@"
+    local side
+    for side in $MAX_SIDES; do
+        step "${name}_${side}" python3 decide_pages.py --no-proxy --served-on cluster-job \
+            --model-revision "$REVISION" --max-side "$side" --out-dir "$OUT/${name}_${side}" "$@"
+    done
 }
 
 for task in $TASKS; do
@@ -334,11 +334,11 @@ def headline(task, entry):
             f"(McNemar p {entry.get('mcnemar_p')})"
         )
     parts = []
-    content = entry.get("content") or {}
-    if content:
+    processors = entry.get("processors") or {}
+    if processors:
         parts.append(
-            f"main processor right {pct(content.get('primary_accuracy'))}, "
-            f"processor set exact {pct(content.get('exact_route_set'))}"
+            f"main processor right {pct(processors.get('primary_accuracy'))}, "
+            f"suggested processors exact {pct(processors.get('exact_processor_set'))}"
         )
     condition = entry.get("condition") or {}
     if condition:
@@ -355,17 +355,17 @@ def headline(task, entry):
 
 
 lines = [f"# {out.name}", "", "```", (out / "PROVENANCE.md").read_text(encoding="utf-8").strip(), "```", ""]
-lines += ["| Run | Max side | Rows | Statuses, all sides | p50 ms | p95 ms | Input tokens | Headline |", "|---|---:|---:|---|---:|---:|---:|---|"]
-for path in sorted(out.glob("*_DECIDE_RAW.summary.json")):
+lines += ["| Run | Max side | Rows | Statuses | Failed | p50 ms | p95 ms | Input tokens | Headline |", "|---|---:|---:|---|---:|---:|---:|---:|---|"]
+for path in sorted(out.glob("*/DECIDE_RAW.summary.json")):
     summary = json.loads(path.read_text(encoding="utf-8"))
-    run = path.name.split("_DECIDE_RAW")[0]
-    statuses = ", ".join(f"{k} {v}" for k, v in sorted(summary.get("statuses", {}).items()))
-    for side, entry in summary.get("by_max_side", {}).items():
-        lines.append(
-            f"| {run} | {side} | {entry.get('rows')} | {statuses} | {num(entry.get('latency_ms_p50'))} | "
-            f"{num(entry.get('latency_ms_p95'))} | {num(entry.get('input_tokens_mean'))} | {headline(summary['task'], entry)} |"
-        )
-lines += ["", "Every figure in full: the `*_DECIDE_RAW.summary.json` files beside this one.", ""]
+    run = summary.get("this_run") or {}
+    statuses = ", ".join(f"{k} {v}" for k, v in sorted(run.get("statuses", {}).items()))
+    lines.append(
+        f"| {path.parent.name} | {summary.get('max_side')} | {summary.get('rows')} | {statuses} | {run.get('failed')} | "
+        f"{num(run.get('latency_ms_p50'))} | {num(run.get('latency_ms_p95'))} | {num(run.get('input_tokens_mean'))} | "
+        f"{headline(summary['task'], summary)} |"
+    )
+lines += ["", "Every figure in full: the `*/DECIDE_RAW.summary.json` files beside this one.", ""]
 lines += ["## Steps", "", "```", (out / "steps.txt").read_text(encoding="utf-8").strip(), "```", ""]
 (out / "BRIEF.md").write_text("\n".join(lines), encoding="utf-8")
 print((out / "BRIEF.md").read_text(encoding="utf-8"))
