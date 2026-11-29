@@ -1216,7 +1216,7 @@ Documentation only; no code, test or configuration change.
 
 * **Asked (K4TEL):** after the release, the command line and the service aligned once more; K4TEL chose the
   ensemble as `run.py`'s default (the Galaxy wrapper passes `-rev` or `--best` itself, so it is unaffected).
-* **Changed (not pushed):**
+* **Changed:**
   * `run.py` classifies with the five-model ensemble when no `-rev`, `-m` or `--yolo` is given, as `version=all`;
     `-rev main` is the old default. `--hf` fetches the members the models folder lacks.
   * A member that cannot load or run fails the run (`parallel_best.EnsembleMemberError`, failed paradata, exit 1), as
@@ -1231,6 +1231,6 @@ Documentation only; no code, test or configuration change.
   72.9 % (floor 65).
 * **Local note:** a fresh `uv` environment resolved `datasets 2.14.4` against `pyarrow 26`, which breaks
   `transformers.Trainer`'s import; pip resolves a current `datasets`. Not a repository change.
-* **Delivered (11-29), not pushed:** these changes as `v2-beta-post` → `test` (atrium-project#84); the skill branch
-  derived from that tree as `agent-skill-v2-beta` → `agent-skill` (the hub's drift check aligned, its `skill-validate`
-  steps replayed); the `gh-pages` card regenerated for v2.0.0-beta.
+* **Pushed (11-29):** #80 (`v2-beta-post` → `test`) and #81 (`agent-skill-v2-beta` → `agent-skill`), with the hub's
+  atrium-project#96 (atrium-project#84); #81 got a follow-up commit for the deletions the first one missed. The
+  `gh-pages` card is deployed. CI: checks green on the first commits.
