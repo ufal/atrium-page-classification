@@ -119,10 +119,13 @@ the base. `--base` matters only for a revision the registry does not list. The c
 registry key matches, among them `main` given as `-rev` and the early `v1.2` and `v2.0`–`v2.2`
 ([reference/cli.md](reference/cli.md#model-selection)).
 
-`--best` runs the five `vX.4` models from `model/model_v14` … `model/model_v54`, so download all five first:
+Classifying without `-rev` or `-m` runs the five `vX.4` models of the ensemble from `model/model_v14` …
+`model/model_v54`, as the service's default `version=all` does (atrium-project#84). `--hf` fetches the ones the folder
+lacks; or download all five first:
 
 ```bash
-for r in v1.4 v2.4 v3.4 v4.4 v5.4; do python3 run.py --hf -rev "$r"; done
+python3 run.py --hf                                                         # the members model/ lacks
+for r in v1.4 v2.4 v3.4 v4.4 v5.4; do python3 run.py --hf -rev "$r"; done   # each one by name
 ```
 
 ### Stage the models once, run offline
@@ -255,10 +258,10 @@ Pass the image with `-f`; `-tn` sets how many guesses you get, and `-m` the mode
 
 ```bash
 python3 run.py -tn 3 -f '/full/path/to/file.png' -m '/full/path/to/model/folder'   # exactly Top-3, to the console
-python3 run.py -f '/full/path/to/file.png'                                        # the config's defaults
-python3 run.py -f '/full/path/to/file.png' -tn 1                                  # the single best guess
+python3 run.py -f '/full/path/to/file.png'                                        # the five-model ensemble
+python3 run.py -f '/full/path/to/file.png' -tn 1                                  # its single best guess
 python3 run.py -f '/full/path/to/file.png' -rev v4.4                              # a named revision from model/
-python3 run.py -f '/full/path/to/file.png' --best                                 # all five models, averaged
+python3 run.py -f '/full/path/to/file.png' --best                                 # the same: all five, averaged
 python3 run.py -f '/full/path/to/report.pdf' -rev v4.4 --pages 1-3                # a PDF: pages 1 to 3
 ```
 
@@ -529,24 +532,24 @@ JPEG, a TIFF, a transparent PNG, a truncated JPEG and a three-page PDF. It ran o
 3 and 11, and the PDF whole and as `2-3`, `3`, `1,3` and the past-the-end `4`. The categories, the scores (to the
 table's three decimals) and the record were the same in every case but the truncated JPEG (see the table).
 
-| Input or setting                 | Command line (`run.py`)                                                   | Service                                                | Same?                                                                   |
-|----------------------------------|---------------------------------------------------------------------------|--------------------------------------------------------|-------------------------------------------------------------------------|
-| A page image                     | `-f page.png`; any format Pillow reads                                    | `POST /predict_image`; recognised by content           | the same                                                                |
-| A PDF, a page selection          | `-f report.pdf --pages 1-3`; `-d` with `-ff …,pdf`                        | `POST /predict_document`, `pages=1-3`                  | the same                                                                |
-| A selection past the last page   | exit 2, `--pages: …`                                                      | 422, `pages: …`                                        | the same                                                                |
-| The model                        | `-rev`, else `[HF] revision` (`main`); `-m`, `-b`, `--models-dir`, `--hf` | `version`, else `all`; `main` is refused (422)         | differs: name the model to compare; the CLI also runs local checkpoints |
-| The ensemble                     | `--best`                                                                  | `version=all`                                          | the same average; a failing member: left out (CLI), 500 (service)       |
-| Each model's own top-N           | `--best --save-intermediates` (one CSV per model)                         | `per_model=true`                                       | the same                                                                |
-| All eleven scores                | `--raw` (also with `-f` on one image)                                     | `topn=11`                                              | the same scores                                                         |
-| Scores                           | the tables round to three decimals                                        | unrounded                                              | differs: a table is for reading                                         |
-| A record to add to, a new record | `--document-json`, `--document-json-out`                                  | `document_json`, `document_json_out=true`              | the same record; `category_confidence` to three decimals on both        |
-| The record's link to its table   | none (record schema 2.0 holds no run data)                                | none                                                   | the same                                                                |
-| Ownership and schema problems    | warnings; `--strict-document-json` makes them errors                      | warnings                                               | differs: strictness is for a pipeline step                              |
-| A truncated scan                 | decoded, its missing part grey (`tolerate_scan_quirks`)                   | 422, the upload is not a readable image                | differs: the batch tools read old scans; an upload must be whole        |
-| A very large image               | up to 4.22 G pixels (`tolerate_scan_quirks`)                              | `MAX_IMAGE_PIXELS`, 413                                | differs: the service bounds a request                                   |
-| A page no reader opens           | left out of a batch, logged as skipped; `-f` stops with an error          | the request fails (422 for the upload, 500 for a page) | differs: one answer per request                                         |
-| How much per run                 | a file, a folder or a tree; training and evaluation                       | one file per request, `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` | differs: the service is stateless                                       |
-| Paradata                         | a file in `<results>/paradata/`                                           | the answer's `paradata`, a `CreateAction`              | differs: a file on the command line, the answer's field on the service  |
+| Input or setting                 | Command line (`run.py`)                                                                                                              | Service                                                | Same?                                                                                                                                                              |
+|----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| A page image                     | `-f page.png`; any format Pillow reads                                                                                               | `POST /predict_image`; recognised by content           | the same                                                                                                                                                           |
+| A PDF, a page selection          | `-f report.pdf --pages 1-3`; `-d` with `-ff …,pdf`                                                                                   | `POST /predict_document`, `pages=1-3`                  | the same                                                                                                                                                           |
+| A selection past the last page   | exit 2, `--pages: …`                                                                                                                 | 422, `pages: …`                                        | the same                                                                                                                                                           |
+| The model                        | the ensemble when no `-rev`, `-m` or `--yolo` is given; `-rev` (`main` included) or `-m` for one model; `-b`, `--models-dir`, `--hf` | `version`, else `all`; `main` is refused (422)         | the same default (atrium-project#84); name the model to compare one; the CLI also runs local checkpoints                                                           |
+| The ensemble                     | the default for classification; `--best` names it; `--hf` fetches the members a models folder lacks                                  | `version=all`                                          | the same average; a failing member fails the run on both (exit 1, failed paradata; 500)                                                                            |
+| Each model's own top-N           | `--best --save-intermediates` (one CSV per model)                                                                                    | `per_model=true`                                       | the same                                                                                                                                                           |
+| All eleven scores                | `--raw` (also with `-f` on one image)                                                                                                | `topn=11`                                              | the same scores                                                                                                                                                    |
+| Scores                           | the tables round to three decimals                                                                                                   | unrounded                                              | differs: a table is for reading                                                                                                                                    |
+| A record to add to, a new record | `--document-json`, `--document-json-out`                                                                                             | `document_json`, `document_json_out=true`              | the same record; `category_confidence` to three decimals on both                                                                                                   |
+| The record's link to its table   | none (record schema 2.0 holds no run data)                                                                                           | none                                                   | the same                                                                                                                                                           |
+| Ownership and schema problems    | warnings; `--strict-document-json` makes them errors                                                                                 | warnings                                               | differs: strictness is for a pipeline step                                                                                                                         |
+| A truncated scan                 | classification: an unreadable page; training and evaluation decode it, its missing part grey                                         | 422, the upload is not a readable image                | the same when classifying (atrium-project#84); the training collections keep their old scans                                                                       |
+| A very large image               | up to 4.22 G pixels (`tolerate_scan_quirks`)                                                                                         | `MAX_IMAGE_PIXELS`, 413                                | differs: the service bounds a request                                                                                                                              |
+| A page no reader opens           | logged as skipped; its document gets no record and the run exits 1; `-f` stops with an error                                         | the request fails (422 for the upload, 500 for a page) | the same: a document with a page that cannot be read is not a result (D13)                                                                                         |
+| How much per run                 | a file, a folder or a tree; training and evaluation                                                                                  | one file per request, `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` | differs: the service is stateless                                                                                                                                  |
+| Paradata                         | a file in `<results>/paradata/`                                                                                                      | the answer's `paradata`, a `CreateAction`              | the same `parameters` (`revisions`, `pages`, `page_selection`) and the settings `revision`, `top_n`; a file on the command line, the answer's field on the service |
 
 ## Troubleshooting
 

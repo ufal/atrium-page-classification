@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): page-classification's part
 
+> _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #80; the skill branch, #81; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
 > _**Refreshed 2026-11-27**: Status — 11-27 (the non-A options of atrium-project#84 prepared, not pushed)._
@@ -18,7 +19,14 @@
 > This file is the repository's slice only. It replaces the 11-11 slice of the same name, which had the classifier
 > on every PDF and image; 12 November changes that._
 
-**Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`9d5f4b8`, 11-28): #79 squash-merged (`a7ccb60`, atrium-project#84's decisions 1, 4, 5) after the re-pin to the hub's `ff0a8ea` (`v1`), with the two demonstration runs from the cluster (runner `f457430`); the release run is green and the images are certified. Next, in the hub: the chain sample re-run at this tag, both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). See the DEVLOG entry of 11-28.**
+**Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
+paradata 3.0 (atrium-project#84, atrium-project#10): the command line defaults to the five-model ensemble, as the
+service; a member that fails fails the run; a truncated or unreadable scan fails its document; the service records
+`parameters.revisions` and `/predict_image`'s page selection. In review: #80 (`v2-beta-post` → `test`), then #81
+(`agent-skill-v2-beta` → `agent-skill`); the `gh-pages` card deployed. No release in this round (a v2.0.1-beta to be
+proposed after the merges); `doc-schema-v2` waits for motyc on #84.**
+
+**Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`9d5f4b8`, 11-28): #79 squash-merged (`a7ccb60`, atrium-project#84's decisions 1, 4, 5) after the re-pin to the hub's `ff0a8ea` (`v1`), with the two demonstration runs from the cluster (runner `f457430`); the release run is green and the images are certified. Next, in the hub: the chain sample re-run at this tag, both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). See the DEVLOG entry of 11-28.** _(superseded 11-29: the alignment after the release)_
 
 **Status (2026-11-27, evening)**: 🟡 **ARÚP answered atrium-project#84 (comment 7). #79 is adjusted: the caller selects the pages (forced ∪ pages with `figure` blocks, the hub's shared `atrium_page_selection`) and `/predict_document` records `pages` and `page_selection` with the rule's statement (decision 4); the rendered PDF is named `stored: false` (decision 5); `run.py` keeps settings and models in `config` and names the files it reads and writes as entries (decision 1). A bug found on the way: the record adapter hashed an in-place baseline after overwriting it. See the DEVLOG entry of 11-27 (evening).** _(superseded 11-28: merged and released)_
 

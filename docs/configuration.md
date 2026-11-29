@@ -108,13 +108,13 @@ The optional YOLO-cls backend (`--yolo`); see [reference/models.md](reference/mo
 
 ## `[HF]`
 
-| Key         | Shipped                    | What it is                                                                                                |
-|-------------|----------------------------|-----------------------------------------------------------------------------------------------------------|
-| `repo_name` | `ufal/vit-historical-page` | the Hugging Face repository of the fine-tuned models                                                      |
-| `token`     | empty                      | left blank in version control: the token is read from `$HF_TOKEN` at run time                             |
-| `use_hf`    | `False`                    | the default of `--hf`                                                                                     |
-| `revision`  | `main`                     | the revision used when `-rev` is not given, and the name of the default model folder (`model/model_main`) |
-| `latest`    | `v4.4`                     | the newest published single-model revision                                                                |
+| Key         | Shipped                    | What it is                                                                                                                                                                       |
+|-------------|----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `repo_name` | `ufal/vit-historical-page` | the Hugging Face repository of the fine-tuned models                                                                                                                             |
+| `token`     | empty                      | left blank in version control: the token is read from `$HF_TOKEN` at run time                                                                                                    |
+| `use_hf`    | `False`                    | the default of `--hf`                                                                                                                                                            |
+| `revision`  | `main`                     | the revision of training and evaluation when `-rev` is not given, and the name of the default model folder (`model/model_main`); classification without `-rev` runs the ensemble |
+| `latest`    | `v4.4`                     | the newest published single-model revision                                                                                                                                       |
 
 Public models need no token; only gated models and pushing to the Hub need one (`export HF_TOKEN=hf_xxx` on Unix,
 `setx HF_TOKEN hf_xxx` on Windows). `--best` does not read `latest`: the ensemble is fixed in code

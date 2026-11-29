@@ -89,8 +89,8 @@ the models are loaded. Every endpoint, limit and error: [service/README.md](serv
 The classifiers are fine-tuned Vision Transformer, RegNetY and EfficientNetV2 models, published as revisions of
 [`ufal/vit-historical-page`](https://huggingface.co/ufal/vit-historical-page). They were trained on annotated pages of
 archaeological reports from Czech archives, 1920–2020, published as a dataset on LINDAT. One revision can run alone,
-or the five `vX.4` revisions run as an ensemble that averages their scores; the ensemble is the default of the HTTP
-service.
+or the five `vX.4` revisions run as an ensemble that averages their scores; the ensemble is the default of both the
+command line and the HTTP service.
 
 Each page image is resized to the model's square input (224 or 384 pixels) and scored for all eleven categories;
 the scores become probabilities, and the best ones are kept, best first. With `--best` (or `version=all`) five
@@ -125,9 +125,10 @@ tool's [workflow page](https://ufal.github.io/atrium-project/workflows/page-clas
 - **Neighbouring categories are the hard cases.** `TEXT_T` is most often taken for `TEXT` (recall 87–92 %), and
   `LINE_HW` for `LINE_T`, and one category is given per page. A low top score with a close second marks a page worth a
   look ([reading the output](docs/usage.md#reading-the-output)).
-- **Name a revision.** The Hub's `main` revision still resolves to `v4.3`, the generation before `vX.4`, so pass
-  `-rev v4.4` (or `--best`) rather than relying on it. `setup/config.txt` has `[HF] revision = main`, and the batch
-  image's default command runs `-rev v4.3` ([models](docs/reference/models.md)).
+- **Name the revision of a single model.** Without `-rev`, `run.py` classifies with the ensemble. For one model, the
+  Hub's `main` revision still resolves to `v4.3`, the generation before `vX.4`, so pass `-rev v4.4` rather than
+  `-rev main`. `setup/config.txt` has `[HF] revision = main` (training and evaluation), and the batch image's default
+  command runs `-rev v4.3` ([models](docs/reference/models.md)).
 - **PDFs are rendered with pypdfium2** at 300 dpi, by the service and by the command line, while the training pages
   were made with pdftoppm ([the service's known limits](service/README.md#known-limits)).
 - **One service request is limited in size.** It classifies at most `MAX_PDF_PAGES` pages (50 by default; a deployment

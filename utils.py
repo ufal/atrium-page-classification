@@ -15,9 +15,13 @@ from sklearn.metrics import ConfusionMatrixDisplay, classification_report
 from atrium_document import canonical_doc_id
 
 
-def tolerate_scan_quirks() -> None:
-    """Pillow settings for the batch tools: decode a truncated image (its missing part grey) and
-    allow up to 4.22 G pixels, which the large scans of the training collections need.
+def tolerate_scan_quirks(truncated: bool = True) -> None:
+    """Pillow settings for the batch tools: allow up to 4.22 G pixels, which the large scans of the
+    training collections need, and with `truncated` decode a truncated image (its missing part grey).
+
+    Classification passes `truncated=False` (atrium-project#84): a truncated scan is an unreadable
+    page there, as the service refuses it, not a page classified from its grey fill. Training and
+    evaluation keep decoding them.
 
     Process-wide, so it is a call the batch entry points make (`run.py`, `parallel_best.py`), not
     something importing this module does. It used to run at import, and the service imports this
@@ -26,7 +30,7 @@ def tolerate_scan_quirks() -> None:
     in `service/api.py`), and its Pillow pixel guard went from "off" to 4.22 G. The first request
     of a process behaved differently from every later one.
     """
-    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    ImageFile.LOAD_TRUNCATED_IMAGES = bool(truncated)
     Image.MAX_IMAGE_PIXELS = 4221790634
 
 

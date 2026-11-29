@@ -93,9 +93,20 @@ class _FakeClassifier:
     def infer_dataloader(self, dataloader, top_n, raw=False):
         from PIL import Image
 
-        ranked = [_ranked(Image.open(path), len(CATEGORIES)) for path in dataloader]
-        raws = [[dict(pairs).get(i, 0.0) for i in range(len(CATEGORIES))] for pairs in ranked] if raw else None
-        return [pairs[:top_n] for pairs in ranked], raws
+        def ranked_or_none(path):
+            # As the real loader: an image that cannot be read has no prediction (None).
+            try:
+                return _ranked(Image.open(path), len(CATEGORIES))
+            except Exception:  # noqa: BLE001 (ultralytics patches Image.open and raises its own errors)
+                return None
+
+        ranked = [ranked_or_none(path) for path in dataloader]
+        raws = (
+            [None if pairs is None else [dict(pairs).get(i, 0.0) for i in range(len(CATEGORIES))] for pairs in ranked]
+            if raw
+            else None
+        )
+        return [None if pairs is None else pairs[:top_n] for pairs in ranked], raws
 
 
 class _Manager:
@@ -125,6 +136,7 @@ def cli(monkeypatch, tmp_path):
     fake_classifier.split_data_from_folds = lambda *a, **k: None
     fake_best = types.ModuleType("parallel_best")
     fake_best.run_best_models = lambda **_: None
+    fake_best.EnsembleMemberError = type("EnsembleMemberError", (RuntimeError,), {})
     fake_yolo = types.ModuleType("yolo_classifier")
     fake_yolo.YOLOClassifier = _FakeClassifier
     monkeypatch.setitem(sys.modules, "classifier", fake_classifier)
@@ -132,7 +144,7 @@ def cli(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "yolo_classifier", fake_yolo)
     import utils
 
-    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda: None)  # process-wide Pillow switches
+    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches
     monkeypatch.setenv("PDF_RENDER_DPI", "72")
     monkeypatch.chdir(tmp_path)
     from run import main
@@ -178,7 +190,7 @@ def test_a_pdf_is_classified_page_by_page_on_both_sides(cli, client, tmp_path):
     pdf = tmp_path / "CTX01.pdf"
     pdf.write_bytes(_pdf())
     out = tmp_path / "CTX01.document.json"
-    assert cli(["-f", str(pdf), "--no-hf", "-tn", "1", "--document-json-out", str(out)]) == 0
+    assert cli(["-rev", "v4.4", "-f", str(pdf), "--no-hf", "-tn", "1", "--document-json-out", str(out)]) == 0
 
     table = _table(tmp_path)
     cli_pages = {int(row.PAGE): row["CLASS-1"] for _, row in table.iterrows()}
@@ -197,7 +209,7 @@ def test_a_pdf_is_classified_page_by_page_on_both_sides(cli, client, tmp_path):
 def test_the_page_selection_means_the_same_on_both_sides(cli, client, tmp_path):
     pdf = tmp_path / "CTX02.pdf"
     pdf.write_bytes(_pdf())
-    assert cli(["-f", str(pdf), "--no-hf", "-tn", "1", "--pages", "2-3"]) == 0
+    assert cli(["-rev", "v4.4", "-f", str(pdf), "--no-hf", "-tn", "1", "--pages", "2-3"]) == 0
     body = client.post(
         "/predict_document",
         data={"version": "v4.4", "topn": 1, "pages": "2-3"},
@@ -216,7 +228,22 @@ def test_a_born_digital_baseline_gets_its_own_page_labels_on_both_sides(cli, cli
     seed.write_text(json.dumps(baseline), encoding="utf-8")
     out = tmp_path / "out.document.json"
     assert (
-        cli(["-f", str(pdf), "--no-hf", "-tn", "1", "--document-json", str(seed), "--document-json-out", str(out)]) == 0
+        cli(
+            [
+                "-rev",
+                "v4.4",
+                "-f",
+                str(pdf),
+                "--no-hf",
+                "-tn",
+                "1",
+                "--document-json",
+                str(seed),
+                "--document-json-out",
+                str(out),
+            ]
+        )
+        == 0
     )
     body = client.post(
         "/predict_document",
@@ -248,7 +275,21 @@ def test_a_directory_of_pdfs_and_images_in_any_case(cli, tmp_path):
     Image.new("RGB", (60, 80), color=COLOURS[0]).save(pages / "DOCB-2.jpg")
     out_dir = tmp_path / "records"
     assert (
-        cli(["-d", str(pages), "-ff", "png,JPG,pdf", "--no-hf", "-tn", "1", "--document-json-out-dir", str(out_dir)])
+        cli(
+            [
+                "-rev",
+                "v4.4",
+                "-d",
+                str(pages),
+                "-ff",
+                "png,JPG,pdf",
+                "--no-hf",
+                "-tn",
+                "1",
+                "--document-json-out-dir",
+                str(out_dir),
+            ]
+        )
         == 0
     )
     table = _table(tmp_path)
@@ -272,7 +313,7 @@ def test_pdfs_are_left_out_unless_the_formats_name_them(cli, tmp_path):
     pages.mkdir()
     (pages / "DOCA.pdf").write_bytes(_pdf())
     Image.new("RGB", (60, 80), color=COLOURS[1]).save(pages / "DOCA-1.png")
-    assert cli(["-d", str(pages), "--no-hf", "-tn", "1"]) == 0
+    assert cli(["-rev", "v4.4", "-d", str(pages), "--no-hf", "-tn", "1"]) == 0
     assert list(_table(tmp_path)["FILE"]) == ["DOCA"]
     assert len(_table(tmp_path)) == 1
 
@@ -283,7 +324,7 @@ def test_a_single_image_now_writes_the_table_and_the_record(cli, client, tmp_pat
     image = tmp_path / "CTX04-7.png"
     Image.new("RGB", (60, 80), color=COLOURS[0]).save(image)
     out_dir = tmp_path / "records"
-    assert cli(["-f", str(image), "--no-hf", "-tn", "2", "--document-json-out-dir", str(out_dir)]) == 0
+    assert cli(["-rev", "v4.4", "-f", str(image), "--no-hf", "-tn", "2", "--document-json-out-dir", str(out_dir)]) == 0
     table = _table(tmp_path)
     assert list(table.columns[:2]) == ["FILE", "PAGE"]
     row = table.iloc[0]
@@ -309,7 +350,7 @@ def test_raw_with_one_image_writes_the_raw_table(cli, tmp_path):
 
     image = tmp_path / "CTX05-1.png"
     Image.new("RGB", (60, 80), color=COLOURS[1]).save(image)
-    assert cli(["-f", str(image), "--no-hf", "-tn", "1", "--raw"]) == 0
+    assert cli(["-rev", "v4.4", "-f", str(image), "--no-hf", "-tn", "1", "--raw"]) == 0
     assert len(list((tmp_path / "result" / "tables").glob("*_RAW.csv"))) == 1
 
 
@@ -497,9 +538,10 @@ def test_the_formats_are_read_in_any_case_and_a_pdf_by_its_content(tmp_path):
     assert [Path(p).name for p in scrape(tmp_path, {"png"}, inner=False)] == ["a.PNG"]
 
 
-def test_best_averages_unrounded_scores_and_leaves_out_a_failing_member(monkeypatch, tmp_path):
-    """The `--best` engine on three stand-in members, one of which cannot load: the average is the
-    service's over the two that answered, rounded only in the table."""
+def test_best_averages_unrounded_scores_and_a_failing_member_fails_the_run(monkeypatch, tmp_path):
+    """The `--best` engine on stand-in members: the average is the service's over the members,
+    rounded only in the table. A member that cannot load fails the run, as it fails the service's
+    request (atrium-project#84; it used to be left out of the average)."""
     pytest.importorskip("torch")
     import pandas as pd
 
@@ -528,10 +570,22 @@ def test_best_averages_unrounded_scores_and_leaves_out_a_failing_member(monkeypa
     monkeypatch.setitem(sys.modules, "classifier", fake)
     image = tmp_path / "DOC-1.png"
     image.write_bytes(b"x")
+    with pytest.raises(parallel_best.EnsembleMemberError, match="v3.4"):
+        parallel_best.run_best_models(
+            [str(image)],
+            CATEGORIES,
+            {"v1.4": "a", "v2.4": "b", "v3.4": "c"},
+            str(tmp_path),
+            str(tmp_path),
+            1,
+            2,
+            str(tmp_path),
+            "t",
+        )
     avg_path = parallel_best.run_best_models(
         [str(image)],
         CATEGORIES,
-        {"v1.4": "a", "v2.4": "b", "v3.4": "c"},
+        {"v1.4": "a", "v2.4": "b"},
         str(tmp_path),
         str(tmp_path),
         1,
@@ -545,3 +599,63 @@ def test_best_averages_unrounded_scores_and_leaves_out_a_failing_member(monkeypa
     )
     assert [row["CLASS-1"], row["CLASS-2"]] == [p["label"] for p in expected]
     assert [row["SCORE-1"], row["SCORE-2"]] == [round(p["score"], 3) for p in expected]
+
+
+# ── the defaults and the paradata (atrium-project#84) ───────────────────────────────────────────
+
+
+def _image(label: str):
+    from PIL import Image
+
+    return Image.new("RGB", (60, 80), color=COLOURS[0] if label == "DRAW" else COLOURS[1])
+
+
+def _cli_paradata(tmp_path: Path) -> dict:
+    (path,) = list((tmp_path / "result" / "paradata").glob("*.json"))
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_both_sides_default_to_the_ensemble_and_record_its_revisions(cli, client, tmp_path, monkeypatch):
+    """No `-rev`/`version`: the five-model ensemble on both sides, named in `parameters.revisions`."""
+    from model_registry import REVISION_BEST_MODELS
+
+    calls = []
+    monkeypatch.setattr(sys.modules["parallel_best"], "run_best_models", lambda **kw: calls.append(kw) or None)
+    image = tmp_path / "CTX05-1.png"
+    _image("DRAW").save(image)
+    assert cli(["-f", str(image), "--no-hf", "-tn", "1"]) == 0
+    assert len(calls) == 1 and calls[0]["revision_best_models"] == REVISION_BEST_MODELS
+    cli_run = _cli_paradata(tmp_path)
+
+    monkeypatch.setattr(api.manager, "available_versions", list(REVISION_BEST_MODELS), raising=False)
+    body = client.post(
+        "/predict_image", data={"topn": 1}, files={"file": ("CTX05-1.png", image.read_bytes(), "image/png")}
+    ).json()
+    service_run = body["paradata"]["paradataRecord"]
+    assert cli_run["parameters"]["revisions"] == service_run["parameters"]["revisions"] == list(REVISION_BEST_MODELS)
+    assert cli_run["config"]["revision"] == service_run["config"]["revision"]
+    assert cli_run["config"]["top_n"] == service_run["config"]["top_n"] == 1
+    assert cli_run["parameters"]["page_selection"] == service_run["parameters"]["page_selection"]
+
+
+def test_an_unreadable_page_fails_its_document_on_both_sides(cli, client, tmp_path):
+    """D13 (atrium-project#84): the service refuses an image it cannot read; the batch writes no record
+    for a document with such a page, lists it as skipped and exits 1."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    _image("DRAW").save(folder / "CTX06-1.png")
+    (folder / "CTX06-2.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    _image("TEXT").save(folder / "CTX07-1.png")
+    records = tmp_path / "records"
+    argv = ["-rev", "v4.4", "-d", str(folder), "--no-hf", "-tn", "1", "--document-json-out-dir", str(records)]
+    assert cli(argv) == 1
+    assert sorted(p.name for p in records.glob("*.document.json")) == ["CTX07.document.json"]
+    skipped = {Path(e["file"]).name: e["reason"] for e in _cli_paradata(tmp_path)["skipped_files_detail"]}
+    assert skipped["CTX06-2.png"] == "unreadable image"
+    assert skipped["CTX06.document.json"] == "a page image could not be read: no record"
+    response = client.post(
+        "/predict_image",
+        data={"version": "v4.4", "topn": 1},
+        files={"file": ("CTX06-2.png", (folder / "CTX06-2.png").read_bytes(), "image/png")},
+    )
+    assert response.status_code == 422

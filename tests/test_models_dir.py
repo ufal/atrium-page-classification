@@ -106,7 +106,7 @@ def test_a_staged_run_loads_the_base_and_the_model_from_the_folder(tmp_path, cle
 
     clean_hf_env.chdir(tmp_path)
     clean_hf_env.setattr(classifier, "ImageClassifier", FakeClassifier)
-    clean_hf_env.setattr(utils, "tolerate_scan_quirks", lambda: None)
+    clean_hf_env.setattr(utils, "tolerate_scan_quirks", lambda **_: None)
     main(["--models-dir", str(staged), "-f", str(page), "-rev", "v4.4", "--no-hf", "-tn", "2"])
     assert seen["store_dir"] == str(staged / "checkpoint")
     assert seen["model"] == str(staged / "model" / "model_v44")

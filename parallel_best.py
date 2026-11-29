@@ -20,6 +20,10 @@ _MEMORY_SAFETY_MARGIN = 0.90
 _HEADROOM_BYTES = 512 * 1024 * 1024
 
 
+class EnsembleMemberError(RuntimeError):
+    """A member of the five-model ensemble could not load or run: the run fails (atrium-project#84)."""
+
+
 def _rounded(df: pd.DataFrame, decimals: int = 3) -> pd.DataFrame:
     """A copy of a TOP-N table with its scores rounded, as every table of a run is written.
 
@@ -247,7 +251,7 @@ def _run_group(
     from classifier import ImageClassifier, topn_pairs
     from utils import dataframe_results, keep_readable, tolerate_scan_quirks
 
-    tolerate_scan_quirks()
+    tolerate_scan_quirks(truncated=False)
 
     classifiers: "OrderedDict[str, ImageClassifier]" = OrderedDict()
     for rev in group:
@@ -344,7 +348,7 @@ def run_best_sequential(
     from classifier import ImageClassifier
     from utils import dataframe_results, keep_readable, tolerate_scan_quirks
 
-    tolerate_scan_quirks()
+    tolerate_scan_quirks(truncated=False)
 
     all_rdfs: Dict[str, pd.DataFrame] = {}
     for rev, base_model in revision_best_models.items():
@@ -352,19 +356,18 @@ def run_best_sequential(
         local_name = f"model_{rev.replace('.', '')}"
         local_path = Path(model_dir) / local_name
 
-        # A member that cannot load or run is left out of the average, with a warning
-        # (atrium-project#72); it used to stop the run. The service fails the request instead
-        # (atrium-project#84, fail-fast); the batch tool keeps going for research runs.
+        # A member that cannot load or run fails the run, as it fails the service's request
+        # (atrium-project#84, D13): an average of four members is not the ensemble the paradata
+        # name. From atrium-project#72 until then it was left out of the average, with a warning.
         try:
             clf = ImageClassifier(checkpoint=base_model, num_labels=len(categories), store_dir=str(cp_dir))
             clf.load_model(str(local_path))
             loader = clf.create_dataloader(test_images, batch)
             preds, raw_scores = clf.infer_dataloader(loader, top_n=top_N, raw=True)
         except Exception as exc:  # noqa: BLE001  (any failure of one member)
-            print(f"[sequential] WARNING: {rev} failed ({exc}); it is left out of the average.")
-            if paradata_logger is not None:
-                paradata_logger.log_skip(f"model {rev}", f"the model failed: {exc}")
-            continue
+            raise EnsembleMemberError(
+                f"ensemble member {rev} ({base_model}) failed: {exc}; stage it with --hf, or name one model with -rev"
+            ) from exc
         kept_images, preds, raw_scores, _, skipped = keep_readable(test_images, preds, raw_scores)
         if paradata_logger is not None:
             for path in skipped:
