@@ -1,0 +1,50 @@
+{
+  "format": "atrium-decisions/1",
+  "subject": {
+    "dataset": "http://hdl.handle.net/20.500.12800/1-6184",
+    "item": "caa_conference-01.png",
+    "sha512": "d3db186cc01d3db0ca28d35b2946d955b1af16fefa2226c4750d195567b30a0a7c93e4f611de1befe1e5cb3e5dbeadd7b6f5181121c87d67ed771c818c673040"
+  },
+  "set": {
+    "name": "page_processors",
+    "version": 1,
+    "view": "page"
+  },
+  "pages": [
+    {
+      "page_index": 1,
+      "answers": {
+        "has_printed_text": {
+          "p_true": 0.1201
+        },
+        "has_handwriting": {
+          "p_true": 0.8204
+        },
+        "has_table_form": {
+          "p_true": 0.1997
+        },
+        "has_filled_fields": {
+          "p_true": 0.3873
+        },
+        "has_photo": {
+          "p_true": 0.8599
+        },
+        "has_drawing": {
+          "p_true": 0.1286
+        },
+        "has_stamp": {
+          "p_true": 0.4309
+        },
+        "primary_processor": {
+          "choice": "tables",
+          "probabilities": {
+            "ocr": 0.1466,
+            "htr": 0.0609,
+            "tables": 0.6743,
+            "graphics": 0.1183
+          }
+        }
+      }
+    }
+  ]
+}

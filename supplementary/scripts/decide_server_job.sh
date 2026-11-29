@@ -75,7 +75,7 @@ mkdir -p "$OUT"
     if [[ "$MODEL" == strands ]]; then
         echo "server: strands-decider $("$STRANDS_VENV/bin/pip" show strands-decider 2>/dev/null | sed -n 's/^Version: //p')"
     else
-        echo "server: SGLang, $SIF ($(sha256sum "$SIF" | cut -c1-16))"
+        echo "server: SGLang, $(basename "$SIF"), SHA-512 $(sha512sum "$SIF" | cut -d' ' -f1)"
         nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
     fi
 } > "$OUT/PROVENANCE.md"

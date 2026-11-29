@@ -45,8 +45,8 @@ def test_the_category_choice_lists_the_registry_in_order_with_definitions():
     assert all(criteria.values())
 
 
-def test_route_gold_follows_the_hubs_next_step_table():
-    routes_of = {label: {r for r, labels in dp.ROUTE_GOLD.items() if label in labels} for label in CATEGORIES}
+def test_processor_gold_follows_the_hubs_next_step_table():
+    routes_of = {label: {r for r, labels in dp.PROCESSOR_GOLD.items() if label in labels} for label in CATEGORIES}
     assert routes_of["TEXT"] == {"ocr", "htr"}
     assert routes_of["TEXT_P"] == routes_of["TEXT_T"] == {"ocr"}
     assert routes_of["TEXT_HW"] == {"htr"}
@@ -54,19 +54,19 @@ def test_route_gold_follows_the_hubs_next_step_table():
     assert routes_of["LINE_HW"] == {"tables", "htr"}
     assert routes_of["DRAW"] == routes_of["PHOTO"] == {"graphics"}
     assert routes_of["DRAW_L"] == routes_of["PHOTO_L"] == {"graphics", "tables"}
-    assert set(dp.ROUTE_GOLD) == set(dp.ROUTES) == set(dp.ROUTE_ELEMENTS)
+    assert set(dp.PROCESSOR_GOLD) == set(dp.PROCESSORS) == set(dp.PROCESSOR_ELEMENTS)
 
 
-def test_the_primary_gold_is_one_of_the_tags_the_label_implies():
+def test_the_primary_gold_is_one_of_the_processors_the_label_implies():
     assert set(dp.PRIMARY_GOLD) == set(CATEGORIES)
     for label, accepted in dp.PRIMARY_GOLD.items():
-        assert accepted and set(accepted) <= {r for r, labels in dp.ROUTE_GOLD.items() if label in labels}, label
+        assert accepted and set(accepted) <= {r for r, labels in dp.PROCESSOR_GOLD.items() if label in labels}, label
 
 
-def test_every_element_feeds_exactly_one_tag_and_the_stamp_goes_with_tables():
-    fed = [e for elements in dp.ROUTE_ELEMENTS.values() for e in elements]
+def test_every_element_feeds_exactly_one_processor_and_the_stamp_goes_with_tables():
+    fed = [e for elements in dp.PROCESSOR_ELEMENTS.values() for e in elements]
     assert sorted(fed) == sorted(dp.ELEMENTS)
-    assert "has_stamp" in dp.ROUTE_ELEMENTS["tables"] and "has_filled_fields" in dp.ROUTE_ELEMENTS["tables"]
+    assert "has_stamp" in dp.PROCESSOR_ELEMENTS["tables"] and "has_filled_fields" in dp.PROCESSOR_ELEMENTS["tables"]
 
 
 def test_element_gold_comes_from_the_vocabulary_collections():
@@ -91,7 +91,7 @@ def test_element_gold_comes_from_the_vocabulary_collections():
 
 
 def test_the_question_sets_fit_one_request_and_triage_merges_them():
-    content, condition = dp.content_questions(), dp.condition_questions()
+    content, condition = dp.processor_questions(), dp.condition_questions()
     assert len(content) == len(dp.ELEMENTS) + 1 and len(condition) == len(dp.DEFECT_IDS) + 1 + len(dp.SCORES)
     triage = dp.task_questions("triage")
     assert len(triage) == len(content) + len(condition) <= dc.MAX_QUESTIONS
@@ -154,35 +154,80 @@ def test_read_cnn_raw_refuses_a_table_without_label_columns(tmp_path):
 
 # ── runs ──────────────────────────────────────────────────────────────────────────────────────
 
+RUN_FIELDS = {
+    "model",
+    "served_on",
+    "status",
+    "error",
+    "lane",
+    "latency_ms",
+    "attempts",
+    "input_tokens",
+    "schema_digest",
+}
+
 
 def _two_pages():
     pages = dp.pages_from_dir(SAMPLES)
     return [next(p for p in pages if p[1] == "PHOTO"), next(p for p in pages if p[1] == "TEXT_P")]
 
 
-def test_b1_writes_the_table_and_resumes(tmp_path):
-    out = tmp_path / "b1.csv"
+def _answers(out_dir, name):
+    path = dp.answers_path(out_dir, name)
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _answers_validator():
+    import referencing
+    from jsonschema import Draft202012Validator
+
+    record = json.loads((REPO_ROOT / "atrium_document.schema.json").read_text(encoding="utf-8"))
+    registry = referencing.Registry().with_resource(record["$id"], referencing.Resource.from_contents(record))
+    schema = json.loads((REPO_ROOT / "decisions" / "answers.schema.json").read_text(encoding="utf-8"))
+    return Draft202012Validator(schema, registry=registry)
+
+
+def _keys(value):
+    """Every key of a JSON value, at any depth."""
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _keys(v)}
+    return set()
+
+
+def _assert_clean_answers(documents, name, pages):
+    validator = _answers_validator()
+    for document, (path, _label) in zip(documents, pages):
+        assert list(validator.iter_errors(document)) == []
+        assert document["set"] == {"name": name, "version": dp.SET_VERSIONS[name], "view": "page"}
+        assert document["subject"]["item"] == path.name and document["subject"]["dataset"] == dp.DATASET_PID
+        assert document["subject"]["sha512"] == dp.sha512_file(path)
+        assert not _keys(document) & RUN_FIELDS
+
+
+def test_b1_writes_answers_and_resumes_only_what_is_missing(tmp_path):
     pages = _two_pages()
     with dc.FakeSystemOne() as fake:
-        rows = dp.run(_client(fake), "b1", pages, [128, 256], out, progress=False)
-        assert len(rows) == 4 and len(fake.requests) == 4
+        outcome = dp.run(_client(fake), "b1", pages[:1], 128, tmp_path, progress=False)
+        assert outcome.answered == 1 and len(fake.requests) == 1
         with pytest.raises(SystemExit):
-            dp.run(_client(fake), "b1", pages, [128], out, progress=False)
-        again = dp.run(_client(fake), "b1", pages, [128, 256, 512], out, resume=True, progress=False)
-    assert len(again) == 2  # only the new image size
-    table = _read(out)
+            dp.run(_client(fake), "b1", pages, 128, tmp_path, progress=False)
+        again = dp.run(_client(fake), "b1", pages, 128, tmp_path, resume=True, progress=False)
+    assert (again.resumed, again.answered) == (1, 1) and len(fake.requests) == 2
+    documents = _answers(tmp_path, "page_category")
+    _assert_clean_answers(documents, "page_category", pages)
+    assert all(len(request["questions"]["page_category"]["criteria"]) == 11 for request in fake.requests)
+    assert all("images" in request for request in fake.requests)
+    rows = dp.table_rows("b1", pages, dp.read_answers(tmp_path, "b1"))
+    table = _read(dp.write_table(tmp_path, "b1", rows))
     assert list(table[0]) == dp.columns_for("b1")
     assert {"FILE", "PAGE", "TRUE", "CLASS-1"} <= set(table[0])  # what eval_by_document_overlap.py reads
-    assert {r["status"] for r in table} == {"ok"}
     assert all(r["CLASS-1"] in CATEGORIES for r in table)
     assert all(abs(sum(float(r[f"P_{c}"]) for c in CATEGORIES) - 1) < 0.01 for r in table)
-    assert all(
-        "images" in request and len(request["questions"]["page_category"]["criteria"]) == 11
-        for request in fake.requests
-    )
 
 
-def test_b2_sends_only_unsure_pages_and_only_the_cnns_top_three(tmp_path):
+def test_b2_asks_only_unsure_pages_and_only_the_classifiers_top_three(tmp_path):
     pages = _two_pages()
     keys = [dp.page_key(path) for path, _ in pages]
     sure = dict.fromkeys(CATEGORIES, 0.0)
@@ -190,92 +235,100 @@ def test_b2_sends_only_unsure_pages_and_only_the_cnns_top_three(tmp_path):
     unsure = dict.fromkeys(CATEGORIES, 0.0)
     unsure.update({"TEXT": 0.5, "TEXT_P": 0.3, "TEXT_T": 0.2})
     cnn = {keys[0]: sure, keys[1]: unsure}
-    out = tmp_path / "b2.csv"
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "b2", pages, [128], out, cnn_raw=cnn, tau=0.9, progress=False)
-    assert len(fake.requests) == 1
+        outcome = dp.run(_client(fake), "b2", pages, 128, tmp_path, cnn_raw=cnn, tau=0.9, progress=False)
+    assert (outcome.answered, outcome.not_selected, len(fake.requests)) == (1, 1, 1)
     assert list(fake.requests[0]["questions"]["page_category"]["criteria"]) == ["TEXT", "TEXT_P", "TEXT_T"]
-    first, second = _read(out)
-    assert first["deferred"] == "0" and first["CLASS-1"] == "PHOTO" and first["status"] == "not_requested"
-    assert second["deferred"] == "1" and second["options"] == "TEXT|TEXT_P|TEXT_T"
-    assert second["CLASS-1"] in ("TEXT", "TEXT_P", "TEXT_T") and second["status"] == "ok"
+    (document,) = _answers(tmp_path, "page_category")
+    _assert_clean_answers([document], "page_category", pages[1:])
+    (row,) = document["pages"]
+    assert row["selected_by"] == ["below_tau"]
+    answer = row["answers"]["page_category"]
+    assert answer["offered"] == ["TEXT", "TEXT_P", "TEXT_T"] and list(answer["probabilities"]) == answer["offered"]
+    first, second = dp.table_rows("b2", pages, dp.read_answers(tmp_path, "b2"), cnn, 0.9)
+    assert first["deferred"] == 0 and first["CLASS-1"] == "PHOTO" and first["options"] == ""
+    assert second["deferred"] == 1 and second["options"] == "TEXT|TEXT_P|TEXT_T"
+    assert second["CLASS-1"] in ("TEXT", "TEXT_P", "TEXT_T")
 
 
-def test_b2_keeps_the_cnn_answer_when_the_decision_fails(tmp_path):
+def test_b2_a_failed_request_writes_nothing_and_is_reported(tmp_path):
     pages = _two_pages()[1:]
     probs = dict.fromkeys(CATEGORIES, 0.0)
     probs.update({"TEXT": 0.5, "TEXT_P": 0.5})
     cnn = {dp.page_key(pages[0][0]): probs}
-    out = tmp_path / "b2.csv"
     with dc.FakeSystemOne(lambda r: (500, {"error": "down"})) as fake:
-        dp.run(_client(fake), "b2", pages, [128], out, cnn_raw=cnn, tau=0.9, progress=False)
-    (row,) = _read(out)
-    assert row["status"] == "error" and row["CLASS-1"] == "TEXT"
+        outcome = dp.run(_client(fake), "b2", pages, 128, tmp_path, cnn_raw=cnn, tau=0.9, progress=False)
+    assert outcome.answered == 0 and [p for p, _ in outcome.failed] == [pages[0][0]]
+    assert outcome.failed[0][1].startswith("error") and outcome.statuses == {"error": 1}
+    assert _answers(tmp_path, "page_category") == []
+    assert dp.table_rows("b2", pages, dp.read_answers(tmp_path, "b2"), cnn, 0.9) == []
 
 
-def test_b2_marks_a_page_without_a_cnn_row(tmp_path):
-    out = tmp_path / "b2.csv"
+def test_b2_a_page_without_a_classifier_row_fails_without_a_request(tmp_path):
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "b2", _two_pages()[:1], [128], out, cnn_raw={}, tau=0.9, progress=False)
-    (row,) = _read(out)
-    assert row["status"] == "rejected" and not fake.requests
+        outcome = dp.run(_client(fake), "b2", _two_pages()[:1], 128, tmp_path, cnn_raw={}, tau=0.9, progress=False)
+    assert not fake.requests and outcome.failed[0][1] == "no row in the classifier's table"
 
 
-def test_b3_writes_elements_tags_and_the_primary_processor_with_their_gold(tmp_path):
-    out = tmp_path / "b3.csv"
+def test_b3_answers_the_elements_and_the_primary_processor_and_the_table_adds_the_gold(tmp_path):
+    pages = _two_pages()
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "b3", _two_pages(), [128], out, progress=False)
-    assert set(fake.requests[0]["questions"]) == set(dp.content_questions())
-    photo, text = _read(out)
-    assert list(photo) == dp.columns_for("b3")
-    assert photo["GOLD_route_graphics"] == "1" and photo["GOLD_route_ocr"] == "0"
-    assert text["GOLD_route_ocr"] == "1" and text["GOLD_route_tables"] == "0"
+        dp.run(_client(fake), "b3", pages, 128, tmp_path, progress=False)
+    assert set(fake.requests[0]["questions"]) == set(dp.processor_questions())
+    documents = _answers(tmp_path, "page_processors")
+    _assert_clean_answers(documents, "page_processors", pages)
+    assert set(documents[0]["pages"][0]["answers"]) == set(dp.processor_questions())
+    photo, text = dp.table_rows("b3", pages, dp.read_answers(tmp_path, "b3"))
+    assert photo["GOLD_processor_graphics"] == 1 and photo["GOLD_processor_ocr"] == 0
+    assert text["GOLD_processor_ocr"] == 1 and text["GOLD_processor_tables"] == 0
     assert photo["GOLD_has_photo"] == "1" and text["GOLD_has_photo"] == "0" and text["GOLD_has_stamp"] == ""
     assert photo["GOLD_primary"] == "graphics" and text["GOLD_primary"] == "ocr"
     for row in (photo, text):
-        for route, elements in dp.ROUTE_ELEMENTS.items():
-            assert float(row[f"P_route_{route}"]) == pytest.approx(max(float(row[f"P_{e}"]) for e in elements))
-        assert row["primary_route"] in dp.ROUTES
-    entry = dp.summarise("b3", _read(out))["by_max_side"]["128"]["content"]
-    assert set(entry["routes"]) == set(dp.ROUTES) and set(entry["elements"]) == set(dp.ELEMENTS)
+        for processor, elements in dp.PROCESSOR_ELEMENTS.items():
+            assert row[f"P_processor_{processor}"] == pytest.approx(max(float(row[f"P_{e}"]) for e in elements))
+        assert row["primary_processor"] in dp.PROCESSORS
+    entry = dp.summarise("b3", [photo, text])["processors"]
+    assert set(entry["processors"]) == set(dp.PROCESSORS) and set(entry["elements"]) == set(dp.ELEMENTS)
     assert entry["elements"]["has_stamp"]["known"] == 0
 
 
-def test_b4_writes_defects_orientation_scores_and_indices(tmp_path):
-    out = tmp_path / "b4.csv"
+def test_b4_answers_the_defects_orientation_and_scores_and_the_table_adds_the_indices(tmp_path):
+    pages = _two_pages()[:1]
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "b4", _two_pages()[:1], [128], out, progress=False)
+        dp.run(_client(fake), "b4", pages, 128, tmp_path, progress=False)
     assert set(fake.requests[0]["questions"]) == set(dp.condition_questions())
-    (row,) = _read(out)
-    assert list(row) == dp.columns_for("b4")
+    documents = _answers(tmp_path, "page_condition")
+    _assert_clean_answers(documents, "page_condition", pages)
+    answers = documents[0]["pages"][0]["answers"]
+    assert all(0 <= answers[q]["score"] <= dp.SCORE_MAX for q in dp.SCORES)
+    assert set(answers["paper_condition"]["probabilities"]) == {"0", "1", "2", "3", "4"}
+    (row,) = dp.table_rows("b4", pages, dp.read_answers(tmp_path, "b4"))
     assert all(0 <= float(row[f"P_{d}"]) <= 1 for d in dp.DEFECT_IDS)
     assert row["orientation"] in dp.ORIENTATIONS
-    assert all(0 <= float(row[f"E_{q}"]) <= dp.SCORE_MAX for q in dp.SCORES)
     assert float(row["damage_score"]) == pytest.approx(float(row["E_overall_damage"]) / dp.SCORE_MAX, abs=1e-4)
     assert float(row["damage_index"]) == pytest.approx(
         sum(float(row[f"P_{d}"]) for d in dp.DEFECT_IDS) / len(dp.DEFECT_IDS), abs=1e-3
     )
 
 
-def test_triage_asks_both_sets_in_one_request(tmp_path):
-    out = tmp_path / "triage.csv"
+def test_triage_asks_both_sets_in_one_request_and_writes_both_answers_files(tmp_path):
+    pages = _two_pages()
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "triage", _two_pages(), [128], out, progress=False)
+        dp.run(_client(fake), "triage", pages, 128, tmp_path, progress=False)
     assert len(fake.requests) == 2
     assert set(fake.requests[0]["questions"]) == set(dp.task_questions("triage"))
-    rows = _read(out)
-    assert list(rows[0]) == dp.columns_for("triage")
-    assert all(r["primary_route"] and r["orientation"] and r["damage_score"] for r in rows)
-    assert {r["schema_digest"] for r in rows} == {dc.schema_digest(dp.task_questions("triage"))}
+    _assert_clean_answers(_answers(tmp_path, "page_processors"), "page_processors", pages)
+    _assert_clean_answers(_answers(tmp_path, "page_condition"), "page_condition", pages)
+    rows = dp.table_rows("triage", pages, dp.read_answers(tmp_path, "triage"))
+    assert all(r["primary_processor"] and r["orientation"] and r["damage_score"] != "" for r in rows)
 
 
-def test_a_failed_triage_request_leaves_the_answers_empty(tmp_path):
-    out = tmp_path / "triage.csv"
+def test_a_failed_triage_request_leaves_no_answers(tmp_path):
+    pages = _two_pages()[:1]
     with dc.FakeSystemOne(lambda r: (500, {"error": "down"})) as fake:
-        dp.run(_client(fake), "triage", _two_pages()[:1], [128], out, progress=False)
-    (row,) = _read(out)
-    assert row["status"] == "error" and row["primary_route"] == "" and row["damage_index"] == ""
-    assert row["GOLD_route_graphics"] == "1"  # the gold does not depend on the answer
+        outcome = dp.run(_client(fake), "triage", pages, 128, tmp_path, progress=False)
+    assert outcome.failed and outcome.answered == 0
+    assert _answers(tmp_path, "page_processors") == _answers(tmp_path, "page_condition") == []
 
 
 def _degraded(tmp_path, defects="skewed,rotated_text", levels="1,3"):
@@ -295,10 +348,13 @@ def test_b4_reads_a_degradation_manifest_and_pairs_copies_with_originals(tmp_pat
     manifest = _degraded(tmp_path)
     pages, variants = dp.read_degradations(manifest)
     assert len(pages) == 2 * (1 + 2 + 3)  # original, skewed at 2 levels, 3 orientations
-    out = tmp_path / "b4.csv"
+    out = tmp_path / "run"
     with dc.FakeSystemOne() as fake:
-        dp.run(_client(fake), "b4", pages, [128], out, progress=False, variants=variants)
-    rows = _read(out)
+        dp.run(_client(fake), "b4", pages, 128, out, dataset=dp.SYNTHETIC_DATASET, progress=False)
+    documents = _answers(out, "page_condition")
+    assert {d["subject"]["dataset"] for d in documents} == {dp.SYNTHETIC_DATASET}
+    assert len({d["subject"]["item"] for d in documents}) == len(pages)  # every copy is its own item
+    rows = dp.table_rows("b4", pages, dp.read_answers(out, "b4"), variants=variants)
     originals = [r for r in rows if r["VARIANT"] == "original"]
     assert len(originals) == 2 and {r["LEVEL"] for r in originals} == {"0"}
     # a copy keeps its source's FILE and PAGE, so it pairs with the original
@@ -307,7 +363,7 @@ def test_b4_reads_a_degradation_manifest_and_pairs_copies_with_originals(tmp_pat
         by_source.setdefault(r["SOURCE"], set()).add((r["FILE"], r["PAGE"]))
     assert all(len(keys) == 1 for keys in by_source.values())
     assert {r["GOLD_orientation"] for r in rows if r["VARIANT"] == "rotated_text"} == {"cw90", "upside_down", "ccw90"}
-    condition = dp.summarise("b4", rows)["by_max_side"]["128"]["condition"]
+    condition = dp.summarise("b4", rows)["condition"]
     assert set(condition["injected"]) == {"skewed", "rotated_text"}
     assert condition["injected"]["skewed"]["paired"] == 4 and condition["injected"]["rotated_text"]["paired"] == 6
     assert condition["orientation_pages"] == 6  # the TEXT_P page and its five copies; PHOTO is not judged
@@ -324,52 +380,68 @@ def test_main_refuses_per_label_sampling_of_a_manifest(tmp_path):
 
 
 def test_summarise_counts_fixed_and_broken_pages():
-    base = {"status": "ok", "latency_ms": "10", "input_tokens": "5", "max_side": "1024"}
     rows = [
-        {**base, "TRUE": "TEXT", "CNN_CLASS": "TEXT_T", "CLASS-1": "TEXT", "deferred": "1"},  # fixed
-        {**base, "TRUE": "TEXT", "CNN_CLASS": "TEXT", "CLASS-1": "TEXT_P", "deferred": "1"},  # broken
-        {**base, "TRUE": "DRAW", "CNN_CLASS": "DRAW", "CLASS-1": "DRAW", "deferred": "0", "status": "not_requested"},
+        {"TRUE": "TEXT", "CNN_CLASS": "TEXT_T", "CLASS-1": "TEXT", "deferred": "1"},  # fixed
+        {"TRUE": "TEXT", "CNN_CLASS": "TEXT", "CLASS-1": "TEXT_P", "deferred": "1"},  # broken
+        {"TRUE": "DRAW", "CNN_CLASS": "DRAW", "CLASS-1": "DRAW", "deferred": "0"},
     ]
-    entry = dp.summarise("b2", rows)["by_max_side"]["1024"]
+    entry = dp.summarise("b2", rows)
     assert (entry["deferred"], entry["fixed"], entry["broken"]) == (2, 1, 1)
     assert entry["cnn_top1"] == pytest.approx(2 / 3, abs=1e-4) and entry["top1"] == pytest.approx(2 / 3, abs=1e-4)
     assert entry["mcnemar_p"] == 1.0
 
 
-def test_main_end_to_end_writes_table_summary_and_paradata(tmp_path, monkeypatch):
-    out = tmp_path / "run" / "b1.csv"
+def _main(fake, out_dir, *extra):
+    return dp.main(
+        ["--task", "b1", "--dir", str(SAMPLES), "--per-label", "1", "--max-side", "128"]
+        + ["--url", fake.url, "--model", "fake-model", "--model-revision", "test", "--out-dir", str(out_dir), *extra]
+    )
+
+
+def test_main_end_to_end_writes_answers_table_summary_and_paradata(tmp_path):
+    out = tmp_path / "run"
     with dc.FakeSystemOne() as fake:
-        code = dp.main(
-            [
-                "--task",
-                "b1",
-                "--dir",
-                str(SAMPLES),
-                "--per-label",
-                "1",
-                "--max-side",
-                "128",
-                "--url",
-                fake.url,
-                "--model",
-                "fake-model",
-                "--model-revision",
-                "test",
-                "--out",
-                str(out),
-            ]
-        )
-    assert code == 0
-    assert len(_read(out)) == len(CATEGORIES)
-    summary = json.loads(out.with_suffix(".summary.json").read_text(encoding="utf-8"))
-    assert summary["statuses"] == {"ok": len(CATEGORIES)}
-    assert summary["schema_digest"] == dc.schema_digest(dp.page_questions())
-    records = list((out.parent / "paradata").glob("*.json"))
-    assert records, "a paradata record is written beside the table"
-    record = json.loads(records[0].read_text(encoding="utf-8"))
-    assert "decision_model" in json.dumps(record)
-    assert record["config"]["served_on"] == summary["served_on"] == "local"  # by name, never the URL
-    assert fake.url not in json.dumps(record) and fake.url not in json.dumps(summary)
+        assert _main(fake, out) == 0
+    assert len(_answers(out, "page_category")) == len(CATEGORIES)
+    assert len(_read(out / dp.TABLE_NAME)) == len(CATEGORIES)
+    summary = json.loads((out / dp.SUMMARY_NAME).read_text(encoding="utf-8"))
+    assert summary["this_run"]["statuses"] == {"ok": len(CATEGORIES)} and summary["max_side"] == 128
+    (record_path,) = (out / "paradata").glob("*.json")
+    text = record_path.read_text(encoding="utf-8")
+    record = json.loads(text)
+    assert fake.url not in text and fake.url not in json.dumps(summary)  # the server by kind, never its URL
+    assert "sha256" not in text
+    assert record["config"] == {
+        "mode": "decide_b1",
+        "decision_model": "fake-model",
+        "decision_revision": "test",
+        "image_style": "data_uri",
+        "max_side": 128,
+    }  # only what shaped the answers (atrium-project#84 decision 1)
+    assert summary["this_run"]["served_on"] == "local"  # where it ran: this run's fact, not a setting
+    (note,) = record["limits"]  # the per-label draw is explicit sampling (atrium-project#84 §4)
+    drawn_out = len(dp.pages_from_dir(SAMPLES)) - len(CATEGORIES)
+    assert (note["limit"], note["value"], note["effect"], note["count"]) == ("per_label", 1, "sampled", drawn_out)
+    params = record["parameters"]
+    assert params["sets"] == [{"name": "page_category", "version": 1, "view": "page"}]
+    assert params["selection"]["rule"] == "per_label" and params["dataset"] == dp.DATASET_PID
+    inputs = {entry["name"]: entry for entry in record["inputs"]}
+    assert "page_category.v1.json" in inputs and all(len(e["sha512"]) == 128 for e in record["inputs"])
+    assert len(record["inputs"]) == 1 + len(CATEGORIES)
+    outputs = {entry["name"] for entry in record["outputs"]}
+    assert outputs == {"page_category.v1.page.answers.jsonl", dp.TABLE_NAME, dp.SUMMARY_NAME}
+    assert all(entry["stored"] is False for entry in record["inputs"] + record["outputs"])
+    assert any(c["name"] == "decision_model" for c in record["components"])
+
+
+def test_main_exits_1_when_a_page_fails_and_names_it_in_the_paradata(tmp_path):
+    out = tmp_path / "run"
+    with dc.FakeSystemOne(lambda r: (500, {"error": "down"})) as fake:
+        assert _main(fake, out, "--limit", "1") == 1
+    (record_path,) = (out / "paradata").glob("*.json")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert len(record["skipped_files_detail"]) == 1 and record["skipped_files_detail"][0]["reason"].startswith("error")
+    assert _answers(out, "page_category") == []
 
 
 def test_served_on_names_the_server_without_its_url():
@@ -395,40 +467,33 @@ def test_main_refuses_an_unconfigured_server(monkeypatch):
     ],
 )
 def test_main_refuses_lane_thresholds_before_any_request(thresholds, message, capsys, tmp_path):
-    # A usage error at the start: decision_client.lane() would raise only on the first answer,
-    # after a paid call. The URL is unreachable, so a run past the check would write one error
-    # row and exit 0 (quickly: one job, no retry), never raise SystemExit.
+    # A usage error at the start, before a page is read: the URL is unreachable, so a run past the
+    # check would fail its one page and exit 1, never raise SystemExit.
     with pytest.raises(SystemExit) as excinfo:
         dp.main(
             ["--task", "b1", "--dir", str(SAMPLES), "--per-label", "1", "--limit", "1", "--retries", "0"]
-            + ["--url", "http://127.0.0.1:9", "--model", "m", "--out", str(tmp_path / "b1.csv"), *thresholds]
+            + ["--url", "http://127.0.0.1:9", "--model", "m", "--out-dir", str(tmp_path / "run"), *thresholds]
         )
     assert excinfo.value.code == 2
     assert message in capsys.readouterr().err
 
 
 def test_main_accepts_lane_thresholds_on_the_bounds(tmp_path):
-    out = tmp_path / "b1.csv"
+    out = tmp_path / "run"
     with dc.FakeSystemOne() as fake:
-        code = dp.main(
-            ["--task", "b1", "--dir", str(SAMPLES), "--per-label", "1", "--max-side", "128", "--limit", "1"]
-            + ["--url", fake.url, "--model", "fake-model", "--out", str(out)]
-            + ["--accept-at", "1", "--review-below", "0"]
-        )
-    assert code == 0
-    (row,) = _read(out)
-    assert row["status"] == "ok" and row["lane"] in ("accept", "escalate")  # nothing is below 0
+        assert _main(fake, out, "--limit", "1", "--accept-at", "1", "--review-below", "0") == 0
+    (row,) = _read(out / dp.TABLE_NAME)
+    assert row["lane"] in ("accept", "escalate")  # nothing is below 0
+    (record_path,) = (out / "paradata").glob("*.json")
+    assert json.loads(record_path.read_text(encoding="utf-8"))["parameters"]["lanes"] == {
+        "accept_at": 1.0,
+        "review_below": 0.0,
+    }
 
 
-def test_limit_stops_after_the_first_n_page_and_size_jobs(tmp_path):
-    out = tmp_path / "b1.csv"
-    pages = _two_pages()
+def test_main_limit_asks_only_the_first_pages(tmp_path):
+    out = tmp_path / "run"
     with dc.FakeSystemOne() as fake:
-        rows = dp.run(_client(fake), "b1", pages, [128, 256], out, limit=3, progress=False)
-    assert len(rows) == 3 and len(fake.requests) == 3
-    # the jobs run size by size, so the cut falls in the second size
-    assert [(r["image"], r["max_side"]) for r in rows] == [
-        (dp._relative(pages[0][0]), 128),
-        (dp._relative(pages[1][0]), 128),
-        (dp._relative(pages[0][0]), 256),
-    ]
+        assert _main(fake, out, "--limit", "3") == 0
+        assert len(fake.requests) == 3
+    assert len(_answers(out, "page_category")) == 3

@@ -7,7 +7,7 @@
 > Since: **v1.13.0-beta** (11-06, the Galaxy entry point) · **v1.14.2-beta** (11-08, atrium-project#10's fixes) · **v2.0.0-beta** (2026-11-28, `9d5f4b8`: record 2.0,
 > atrium-project#84's decisions; immutable, with `images.json`); v1.14.0-beta and v1.14.1-beta were tagged,
 > not released. `test` = `vit` (the default branch) = the tag; `master` is `1e80e7a`. Hub workflows pinned to
-> `ff0a8ea` (`v1`). Latest entry: 2026-11-28 (v2.0.0-beta released). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> `ff0a8ea` (`v1`). Latest entry: 2026-11-29 (#58: the DM command line re-based on record 2.0, not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1234,3 +1234,26 @@ Documentation only; no code, test or configuration change.
 * **Pushed (11-29):** #80 (`v2-beta-post` → `test`) and #81 (`agent-skill-v2-beta` → `agent-skill`), with the hub's
   atrium-project#96 (atrium-project#84); #81 got a follow-up commit for the deletions the first one missed. The
   `gh-pages` card is deployed. CI: checks green on the first commits.
+
+## 2026-11-29 — #58: the decision-model command line re-based on record 2.0 (atrium-project#83, parked)
+
+* **Asked (K4TEL):** adapt the DM issue and command line to record 2.0 and paradata 3.0, with better JSON schemas for
+  the answers; then align them with atrium-project#84's decisions (motyc, comment 7). Parked: nothing asked of ARÚP or
+  ARÚB, nothing run.
+* **Changed:**
+  * `decisions/question_set.schema.json` and `decisions/answers.schema.json` (new), four examples (one a pipeline
+    document by `doc_id` and its original's file name and SHA-512), `tests/test_decision_schemas.py`.
+  * The sets regenerated; `page_processors.v1` replaces `page_routes.v2`: the suggested processors are a research
+    signal and route nothing (in the pipeline a page digital-convert cannot read goes to the ATR, decision 3).
+  * `decide_pages.py`: answers as JSON Lines per set (the image as `{dataset, item, sha512}`, `page_index`; no run
+    data); `DECIDE_RAW.csv` rebuilt from them; one `--max-side` per run; `--out-dir`, `--dataset`; a failed page gets
+    no answers and the run exits 1; `--resume`.
+  * Paradata: `config` only what shaped the answers (`served_on` moved to the summary); every file by name and
+    SHA-512; `parameters.selection`; the `--per-label` draw a `sampled` note in `limits`.
+  * `supplementary/scripts/decide_brief_job.sh` runs once per size; both job scripts name their files by SHA-512;
+    `docs/reference/cli.md`, `docs/development.md` and CONTRIBUTING's Unreleased row.
+* **Tests:** 115 DM tests; the suite (`-m "not slow" --cov`, here without torch) 930 passed, 16 skipped, coverage
+  68.8 % (floor 65); ruff 0.15.18 check and format clean; the sets regenerate unchanged.
+* **Left as is:** `decision_client.py` (byte-identical, SHA-256 `7031b3f5…`); Track 2 is specified (figure blocks,
+  the `forced+figures` pages), not coded.
+* **Not pushed;** no release. The files and the rewritten issue body delivered for review.
