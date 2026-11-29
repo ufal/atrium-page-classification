@@ -36,15 +36,15 @@ Input is chosen only by `-f`, `-d` or `--dir`; without one of them nothing is pr
 
 ## Model selection
 
-| Flag                 | Default                                                     | What it does                                                                                        |
-|----------------------|-------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `-m`, `--model`      | `./model/model_<[HF] revision without dots>` (`model_main`) | the folder of the model to load; with `-rev` it becomes `./model/model_<revision without dots>`     |
-| `-b`, `--base`       | `timm/regnety_160.swag_ft_in1k` (`[SETUP] base_model`)      | the base model of a revision that `model_registry.py` does not list                                 |
-| `-rev`, `--revision` | `[HF] revision` (`main`)                                    | the Hugging Face revision, `vN.M`; a revision no key of `REVISION_TO_BASE_MODEL` matches is refused |
-| `--hf / --no-hf`     | `False` (`[HF] use_hf`)                                     | take the model and processor from the Hugging Face Hub, and save them under `./model/`              |
-| `--models-dir`       | unset                                                       | a staged folder (`model/`, `checkpoint/`, `hf/`): `--hf` fills it, runs without it read it offline  |
-| `--yolo / --no-yolo` | `False` (`[YOLO] use_yolo`)                                 | use a YOLO-cls model instead of ViT/CNN; overrides `--base` and `--revision`                        |
-| `--yolo_base`        | `yolov8s-cls.pt` (`[YOLO] yolo_base`)                       | a short tag (`yv8s`), an Ultralytics id, or a local `.pt` path                                      |
+| Flag                 | Default                                                                                    | What it does                                                                                                                             |
+|----------------------|--------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
+| `-m`, `--model`      | `./model/model_<[HF] revision without dots>` (`model_main`)                                | the folder of the model to load; with `-rev` it becomes `./model/model_<revision without dots>`                                          |
+| `-b`, `--base`       | `timm/regnety_160.swag_ft_in1k` (`[SETUP] base_model`)                                     | the base model of a revision that `model_registry.py` does not list                                                                      |
+| `-rev`, `--revision` | unset: the ensemble when classifying, `[HF] revision` (`main`) when training or evaluating | the Hugging Face revision, `vN.M`: one model instead of the ensemble; a revision no key of `REVISION_TO_BASE_MODEL` matches is refused   |
+| `--hf / --no-hf`     | `False` (`[HF] use_hf`)                                                                    | take the model and processor from the Hugging Face Hub, and save them under `./model/`; with the ensemble, every member the folder lacks |
+| `--models-dir`       | unset                                                                                      | a staged folder (`model/`, `checkpoint/`, `hf/`): `--hf` fills it, runs without it read it offline                                       |
+| `--yolo / --no-yolo` | `False` (`[YOLO] use_yolo`)                                                                | use a YOLO-cls model instead of ViT/CNN; overrides `--base` and `--revision`                                                             |
+| `--yolo_base`        | `yolov8s-cls.pt` (`[YOLO] yolo_base`)                                                      | a short tag (`yv8s`), an Ultralytics id, or a local `.pt` path                                                                           |
 
 A listed revision builds on its own base model, whatever `-b` or the config says
 ([models](models.md#how-a-revision-is-named)). The registry's keys are the exact revisions `v1.3`–`v5.3` and
@@ -54,12 +54,12 @@ to use `[HF] revision`), and the early `v1.2` and `v2.0`–`v2.2`. `--yolo` does
 
 ## Ensemble
 
-| Flag                   | Default | What it does                                                                                                |
-|------------------------|---------|-------------------------------------------------------------------------------------------------------------|
-| `--best`               | off     | run the five models of the ensemble; the result is averaged into one Top-N CSV                              |
-| `--parallel`           | off     | the memory-aware grouped engine for `--best`; CUDA only, and it falls back to the sequential path otherwise |
-| `--no-average-best`    | off     | skip the averaging; write only the wide `BEST_5_models_TOP-1.csv` for manual processing                     |
-| `--save-intermediates` | off     | also write each model's own `{date-time}_{revision without its dot}_TOP-{N}.csv` (`_v44_`) before averaging |
+| Flag                   | Default                                              | What it does                                                                                                                                   |
+|------------------------|------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--best`               | on when classifying without `-rev`, `-m` or `--yolo` | run the five models of the ensemble, the service's `version=all`; the result is averaged into one Top-N CSV. A member that fails fails the run |
+| `--parallel`           | off                                                  | the memory-aware grouped engine for `--best`; CUDA only, and it falls back to the sequential path otherwise                                    |
+| `--no-average-best`    | off                                                  | skip the averaging; write only the wide `BEST_5_models_TOP-1.csv` for manual processing                                                        |
+| `--save-intermediates` | off                                                  | also write each model's own `{date-time}_{revision without its dot}_TOP-{N}.csv` (`_v44_`) before averaging                                    |
 
 How the engine schedules the models: [../how-it-works.md](../how-it-works.md#the-memory-aware---best-engine).
 

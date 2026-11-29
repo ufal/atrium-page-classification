@@ -1211,3 +1211,26 @@ Documentation only; no code, test or configuration change.
   re-run at this tag, since its paradata name #84's PR heads; `doc-schema-v2`'s tag, asked of motyc on
   atrium-project#84.
 * Logs only; not pushed.
+
+## 2026-11-28 (later) — atrium-project#84 / #10: the command line on the service's default (record 2.0, paradata 3.0)
+
+* **Asked (K4TEL):** after the release, the command line and the service aligned once more; K4TEL chose the
+  ensemble as `run.py`'s default (the Galaxy wrapper passes `-rev` or `--best` itself, so it is unaffected).
+* **Changed (not pushed):**
+  * `run.py` classifies with the five-model ensemble when no `-rev`, `-m` or `--yolo` is given, as `version=all`;
+    `-rev main` is the old default. `--hf` fetches the members the models folder lacks.
+  * A member that cannot load or run fails the run (`parallel_best.EnsembleMemberError`, failed paradata, exit 1), as
+    it fails the request; since #72 it had been left out of the average while `parameters.revisions` named all five.
+  * Classifying, a truncated scan is an unreadable page (`tolerate_scan_quirks(truncated=False)`), as the service
+    refuses it; training and evaluation still decode them. A document with an unreadable page gets no record,
+    listed as skipped, and the run exits 1.
+  * The service records `parameters.revisions` and the settings under `run.py`'s keys (`revision`, `top_n`);
+    `/predict_image` records `page_selection` (`all`); `/predict_document`'s `pages` is a parameter only.
+* **Tests:** the parity tests that compare one model name it on both sides; new tests pin the default (the ensemble
+  and its revisions in both paradata), a failing member, and an unreadable page. 1042 passed, 4 skipped; coverage
+  72.9 % (floor 65).
+* **Local note:** a fresh `uv` environment resolved `datasets 2.14.4` against `pyarrow 26`, which breaks
+  `transformers.Trainer`'s import; pip resolves a current `datasets`. Not a repository change.
+* **Delivered (11-29), not pushed:** these changes as `v2-beta-post` → `test` (atrium-project#84); the skill branch
+  derived from that tree as `agent-skill-v2-beta` → `agent-skill` (the hub's drift check aligned, its `skill-validate`
+  steps replayed); the `gh-pages` card regenerated for v2.0.0-beta.

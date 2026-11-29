@@ -64,8 +64,9 @@ lists for it ([models](reference/models.md#how-a-revision-is-named)).
 
 ## One model or five
 
-By default one model runs: the revision chosen with `-rev`, or a local checkpoint. `--best`, and the service's
-`version=all`, run the five models of the ensemble (`v1.4`–`v5.4`) on every page and average their scores:
+By default the five models of the ensemble (`v1.4`–`v5.4`) run on every page and their scores are averaged, on the
+command line (`--best`, the default since atrium-project#84) as in the service (`version=all`). One model runs when
+it is named: a revision with `-rev`, or a local checkpoint with `-m`. A member that cannot load or run fails the run:
 
 - Each model gives its own Top-N categories, its scores renormalised over its N best. The scores are summed per
   category and divided by the number of models that answered, and the result is ranked again. This is one function on
@@ -90,9 +91,8 @@ single model, before any page is seen ([training.md](training.md#averaging-fold-
 
 - **Rounding.** The command line's tables round scores to three decimals; the service's answer does not. The
   record's `category_confidence` has three decimals from both.
-- **The default model.** The command line runs the model of `[HF] revision` in `setup/config.txt` (`main`), the batch
-  image's default command `v4.3`; the service runs the ensemble (`version=all`). Name the model (`-rev`, `version`) to
-  compare the two.
+- **The batch image's default command** runs one model, `-rev v4.3`; `run.py` without `-rev` and the service both
+  run the ensemble. Name the model (`-rev`, `version`) to compare one model on both sides.
 
 Everything else is the same on both sides:
 - the ensemble is averaged as described above;

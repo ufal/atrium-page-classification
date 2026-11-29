@@ -2,6 +2,7 @@ import argparse
 import configparser
 import math
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -356,6 +357,16 @@ def main(argv=None):
         if args.model == default_model_path:
             args.model = config_model_path
 
+    # The service's default (`version=all`, atrium-project#84): classifying without `-rev`, a local
+    # `-m` checkpoint or `--yolo` runs the five-model ensemble, as `--best` does. `-rev main` is the
+    # one model this used to default to; training, evaluation and weight averaging keep one revision.
+    if (
+        not (args.train or args.eval or args.yolo or args.best or args.average)
+        and args.revision is None
+        and args.model == config_model_path
+    ):
+        args.best = True
+
     input_dir = Path(config_input_dir) if args.directory is None else Path(args.directory)
     top_N, raw, chunked_result_record = args.topn, args.raw, args.chunk
     args.folds = 0 if not args.train else args.folds
@@ -488,7 +499,7 @@ def main(argv=None):
     from sklearn.metrics import classification_report
 
     from classifier import ImageClassifier, average_model_weights, split_data_80_10_10, split_data_from_folds
-    from parallel_best import run_best_models  # memory-aware best-models engine + averaging
+    from parallel_best import EnsembleMemberError, run_best_models  # memory-aware best-models engine + averaging
     from utils import (
         collect_images,
         confusion_plot,
@@ -499,7 +510,9 @@ def main(argv=None):
     )
     from yolo_classifier import YOLOClassifier
 
-    tolerate_scan_quirks()  # batch runs decode truncated scans; the service refuses them
+    # Training and evaluation decode truncated scans; classification treats one as an unreadable
+    # page, as the service refuses it (atrium-project#84).
+    tolerate_scan_quirks(truncated=bool(args.train or args.eval))
 
     # ── data loading (train / eval) ───────────────────────────────────────────
     if args.train or args.eval:
@@ -783,6 +796,17 @@ def main(argv=None):
     if args.hf:
         if args.yolo:
             print("[YOLO] --hf is not supported for YOLO models. Skipping hub download.")
+        elif args.best:
+            # The ensemble (the default, or --best): every member not yet in the models folder is
+            # fetched from the Hub and saved there, where the ensemble reads it (atrium-project#84).
+            for rev, member_base in revision_best_models.items():
+                member_path = Path(model_dir) / f"model_{rev.replace('.', '')}"
+                if member_path.is_dir() and any(member_path.iterdir()):
+                    continue
+                print(f"Fetching ensemble member {rev} ({member_base}) into {member_path} …")
+                member = ImageClassifier(checkpoint=member_base, num_labels=len(categories), store_dir=str(cp_dir))
+                member.load_from_hub(config.get("HF", "repo_name"), rev)
+                member.save_model(str(member_path))
         else:
             # ----------------------------------------------
             # ----- UNCOMMENT for pushing to HF repo -------
@@ -933,9 +957,26 @@ def main(argv=None):
             return str(Path(args.document_json_dir) / f"{doc_id}.document.json")
         return None
 
+    def _unreadable_documents():
+        """The documents with a page image that could not be read: their records are not written
+        (D13, atrium-project#84), as the service refuses such a page; a missing category would read
+        as "not selected"."""
+        return {
+            doc_id_and_page(entry.get("file") or "")[0]
+            for entry in getattr(_paradata_logger, "_skipped", [])
+            if entry.get("reason") == "unreadable image"
+        }
+
     def _write_records(rdf, csv_ref):
         """The records of a batch: a rendered PDF's pages under the record's own page keys
-        (a born-digital record's labels, as /predict_document writes them), then the adapter."""
+        (a born-digital record's labels, as /predict_document writes them), then the adapter.
+        A document with an unreadable page gets no record."""
+        failed = _unreadable_documents()
+        if failed and "FILE" in rdf.columns:
+            for doc_id in sorted(failed):
+                _paradata_logger.log_skip(f"{doc_id}.document.json", "a page image could not be read: no record")
+                print(f"[record] {doc_id}: a page image could not be read; its record is not written.")
+            rdf = rdf[~rdf["FILE"].astype(str).isin(failed)]
         rows = rdf
         for doc_id, numbers in pdf_pages.items():
             rows = remap_pages(rows, doc_id, pdf_page_keys(numbers, _baseline_of(doc_id)))
@@ -1202,13 +1243,19 @@ def main(argv=None):
 
                         _write_records(avg_df, avg_csv_path)
 
+    except EnsembleMemberError as exc:
+        # As the service's request fails: nothing of an incomplete ensemble is a result (D13).
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        _paradata_logger.fail(str(exc))
+        return 1
     finally:
         _name_run_files(_paradata_logger, _read_inputs, output_dir, _run_started)
         # An evaluation counts the pages it scored, not the tables and plots it wrote.
         _paradata_logger.finalize(_total_inputs, _eval_processed if args.eval else None)
         _render_root.cleanup()
 
-    return 0
+    # A page image that could not be read fails its document (no record), and the run says so.
+    return 1 if not (args.train or args.eval) and _unreadable_documents() else 0
 
 
 def _name_run_files(logger, inputs, output_dir, since: float) -> None:

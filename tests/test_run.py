@@ -142,7 +142,7 @@ def test_eval_reads_the_eval_dir(tmp_path, monkeypatch, capsys):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(utils, "collect_images", collect_images)
-    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda: None)  # process-wide Pillow switches
+    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches
     pages = tmp_path / "fold1_test"
     with pytest.raises(Collected) as excinfo:
         main(["--eval", "--no-hf", "--eval_dir", str(pages), "-rev", "v2.4"])
@@ -190,7 +190,7 @@ def test_an_evaluation_counts_its_pages_and_declares_the_dataset(tmp_path, monke
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(classifier, "ImageClassifier", FakeClassifier)
-    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda: None)  # process-wide Pillow switches
+    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches
     assert main(["--eval", "--no-hf", "--no-raw", "-tn", "1", "--eval_dir", str(pages), "-rev", "v4.4"]) == 0
 
     record = json.loads(next((tmp_path / "result" / "paradata").glob("*.json")).read_text(encoding="utf-8"))

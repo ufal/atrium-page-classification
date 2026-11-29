@@ -647,20 +647,29 @@ _DOCUMENT_JSON_OUT_DESC = (
 )
 
 
-def _open_run(endpoint: str, **config: Any) -> ParadataLogger:
+def _open_run(endpoint: str, version: str, topn: int) -> ParadataLogger:
     """The call's paradata (atrium-project#71 R2), opened before inference.
 
     paradata_dir=None: a service writes no paradata file; the run goes back as the response's
     `paradata`. The record carries no run data (record schema 2.0). config_dir: para_config.txt
     sits under setup/, found from here rather than from the working directory.
+
+    The settings under run.py's keys (`revision`, `top_n`; atrium-project#84), and the revisions that
+    make the predictions as a parameter, `revisions`, as run.py records them: the five members of the
+    ensemble for `version=all` (the default on both sides), else the one named.
     """
-    return ParadataLogger(
+    from model_registry import REVISION_BEST_MODELS  # noqa: PLC0415
+
+    revisions = list(REVISION_BEST_MODELS) if version == "all" else [version]
+    run = ParadataLogger(
         program=PROGRAM,
-        config={"endpoint": endpoint, **config},
+        config={"endpoint": endpoint, "revision": ",".join(revisions), "top_n": topn},
         paradata_dir=None,
         output_types=["json"],
         config_dir=_PARA_CONFIG_DIR,
     )
+    run.set_parameter("revisions", revisions)
+    return run
 
 
 # The AMČR distribution an upload is recorded under (`service/document_json.py`): an image is the
@@ -859,7 +868,8 @@ async def predict_image(
             limits_applied=[],
             document_json=record,
             document_json_schema_error=schema_err,
-            paradata=_action(run),
+            # One image is the page classified: rule `all`, as run.py records it for an image.
+            paradata=_action(run, page_selection=ALL),
             per_model=result.get("per_model") if per_model else None,
         )
     except (HTTPException, LimitExceeded):
@@ -931,7 +941,7 @@ async def predict_document(
         raise AtriumHTTPError(422, f"distribution: {exc}.", cause="distribution_mismatch") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"distribution: {exc}.") from exc
-    run = _open_run("/predict_document", version=version, topn=topn, pages=pages)
+    run = _open_run("/predict_document", version=version, topn=topn)
     # An office document's rendered PDF is named, not stored (atrium-project#84 decision 5).
     run.add_input(source, content, media_type=file.content_type, stored=source != RENDERED_PDF_DISTRIBUTION)
     # The PDF engine renders every page this route classifies (para_config.txt, conditional).

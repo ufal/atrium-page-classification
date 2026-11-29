@@ -98,7 +98,26 @@ def test_tolerate_scan_quirks_is_what_the_batch_tools_call():
     assert out["after"] == {"truncated": True, "pixels": 4221790634}
 
 
+def test_classification_keeps_refusing_truncated_scans():
+    """atrium-project#84: classifying, the batch treats a truncated scan as an unreadable page, as the
+    service refuses it; only training and evaluation decode one."""
+    out = _run(
+        _SWITCHES
+        + _TRUNCATED
+        + "import utils\n"
+        + "utils.tolerate_scan_quirks(truncated=False)\n"
+        + "print(__import__('json').dumps({'decodes_after': decodes(), 'after': switches()}))"
+    )
+    assert out["decodes_after"] is False
+    assert out["after"] == {"truncated": False, "pixels": 4221790634}
+
+
 def test_the_batch_entry_points_make_the_call():
-    """run.py and parallel_best.py import utils for the batch path, and must opt in."""
-    assert "tolerate_scan_quirks()" in (REPO_ROOT / "run.py").read_text(encoding="utf-8")
-    assert (REPO_ROOT / "parallel_best.py").read_text(encoding="utf-8").count("tolerate_scan_quirks()") == 2
+    """run.py and parallel_best.py import utils for the batch path, and must opt in: run.py decodes
+    truncated scans for training and evaluation only, the ensemble engine never."""
+    assert "tolerate_scan_quirks(truncated=bool(args.train or args.eval))" in (REPO_ROOT / "run.py").read_text(
+        encoding="utf-8"
+    )
+    assert (REPO_ROOT / "parallel_best.py").read_text(encoding="utf-8").count(
+        "tolerate_scan_quirks(truncated=False)"
+    ) == 2
