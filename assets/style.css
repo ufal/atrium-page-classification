@@ -120,6 +120,18 @@ h1 { font-size: 1.6rem; line-height: 1.3; margin: 0 0 .35rem; letter-spacing: -.
 .stages a:hover { color: var(--accent); border-color: var(--accent); }
 .stages span.here { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .stages .arrow { color: var(--muted); opacity: .55; font-size: .75rem; }
+.stages span.ext {
+  display: inline-block; font-size: .8125rem; padding: .3rem .6rem; border-radius: 6px;
+  border: 1px dashed var(--line); color: var(--muted);
+}
+.stages .par { color: var(--muted); font-size: .75rem; }
+.apart { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .75rem 0 0; font-size: .8125rem; color: var(--muted); }
+.apart a, .apart span.here {
+  display: inline-block; font-size: .8125rem; text-decoration: none;
+  padding: .3rem .6rem; border-radius: 6px; border: 1px solid var(--line); color: var(--muted);
+}
+.apart a:hover { color: var(--accent); border-color: var(--accent); }
+.apart span.here { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 
 /* ---------- footer ---------- */
 
