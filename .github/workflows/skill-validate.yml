@@ -31,9 +31,9 @@ permissions:
 
 jobs:
   skill-validate:
-    # `@v1`, not `@test`: `test` is the pre-release channel. Every live caller in the
-    # ecosystem moved to `@v1` in the 2026-07-31 pin migration.
-    uses: ufal/atrium-project/.github/workflows/skill-validate.reusable.yml@v1
+    # Pinned by commit, as every other caller of the hub's reusables (docs/ci_policy.md,
+    # workflow-lint's require-sha-pins): the commit `v1` names, the one the `test` branch pins.
+    uses: ufal/atrium-project/.github/workflows/skill-validate.reusable.yml@ff0a8eac7eb8580acd576159e7ee12d0623b8f8d  # v1
     with:
       client-script: scripts/atrium_classify.py
       app-import: service.api
