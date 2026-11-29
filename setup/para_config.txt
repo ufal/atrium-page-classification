@@ -1,15 +1,23 @@
 # para_config.txt — atrium-page-classification
 [tool]
 program = page-classification
-version = v1.9.6-beta
+version = v2.0.0-beta
 repository_fallback = https://github.com/ufal/atrium-page-classification
 
 [components]
-vit_models     = MIT              ; always      ; fine-tuned ViT/EffNet/RegNetY/CLIP classifiers
+# vit_models: the fine-tuned classifiers are CC BY-NC 4.0, not MIT (atrium-project#6, motyc, 2026-10-29: MIT is a
+# software licence, and it does not carry the NC clause of what the models are made from). Every generation is
+# trained on the LINDAT dataset (CC BY-NC 4.0), and v4.3/v4.4 (and so the default ensemble) are also fine-tuned
+# from Meta's SWAG weights, timm/regnety_160.swag_ft_in1k (CC BY-NC 4.0). The code stays MIT (LICENSE).
+vit_models     = CC BY-NC 4.0     ; always      ; fine-tuned ViT/EffNet/RegNetY/CLIP classifiers
 lindat_dataset = CC BY-NC 4.0     ; conditional ; LINDAT training dataset (48k+ pages)
 ultralytics    = AGPL-3.0         ; conditional ; YOLO-cls backend and base weights (--yolo)
 # (atrium-project#72 D.1) The PDF engine of the service's /predict_document, which replaced the
 # undeclared PyMuPDF (AGPL-3.0). pypdfium2 is dual-licensed Apache-2.0 OR BSD-3-Clause (PDFium:
 # BSD-3-Clause); recorded as Apache-2.0 because para_licenses does not parse SPDX `OR`
 # expressions (either choice is permissive), as atrium-alto-postprocess records it.
-pypdfium2      = Apache-2.0       ; conditional ; PDFium page rendering for PDF uploads (service /predict_document)
+pypdfium2      = Apache-2.0       ; conditional ; PDFium page rendering for PDF inputs (service /predict_document, CLI -f/-d)
+# (#58, atrium-project#83) The decision models of the experiment CLI decide_pages.py, served at
+# POST /v1/systemone and called through decision_client.py: Clef, Clef-Flash (Cloudflare) and Strands
+# Decider 2B, all Apache-2.0. Logged only by decide_pages.py; the service and run.py never load them.
+decision_model = Apache-2.0       ; conditional ; decision models (Clef, Clef-Flash, Strands Decider 2B) for the #58 experiments

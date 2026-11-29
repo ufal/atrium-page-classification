@@ -17,8 +17,8 @@ as ``tests/openapi_contract_data.py`` does, so torch is not needed)::
 
 import asyncio
 import io
-import json
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -49,21 +49,29 @@ except ImportError:
 # the fast lane; see service/document_json.py's docstring for why that matters here.
 try:
     from .document_json import (
+        ORIGINAL_DISTRIBUTION,
+        DistributionMismatch,
+        baseline_media_type,
         baseline_page_labels,
         build_document_record,
         doc_id_for_document,
         doc_id_for_image,
         expand_page_selection,
+        input_distribution,
         parse_page_selection,
         record_page_keys,
     )
 except ImportError:
     from document_json import (
+        ORIGINAL_DISTRIBUTION,
+        DistributionMismatch,
+        baseline_media_type,
         baseline_page_labels,
         build_document_record,
         doc_id_for_document,
         doc_id_for_image,
         expand_page_selection,
+        input_distribution,
         parse_page_selection,
         record_page_keys,
     )
@@ -118,7 +126,8 @@ except ImportError:
 import atrium_rocrate  # noqa: E402
 import tool_limits  # noqa: E402
 from atrium_limits import LimitExceeded  # noqa: E402
-from atrium_paradata import ParadataLogger  # noqa: E402
+from atrium_page_selection import ALL, EXPLICIT, RULES, rule_statement  # noqa: E402
+from atrium_paradata import RENDERED_PDF_DISTRIBUTION, ParadataLogger  # noqa: E402
 from tool_limits import LIMITS, MAX_IMAGE_PIXELS, MAX_PDF_PAGES, MAX_UPLOAD  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -126,8 +135,8 @@ logger = logging.getLogger(__name__)
 #: The tool id (/info `service`, the spec's `x-atrium-service`): the repository name.
 SERVICE = "atrium-page-classification"
 
-#: The program id: what the record's stamps name (atrium_document_adapter.PROGRAM) and
-#: para_config.txt's [tool] program, so the run's CreateAction names the same tool.
+#: The program id: the record's grant (atrium_document_adapter.PROGRAM) and para_config.txt's
+#: [tool] program, so the run's CreateAction names the same tool.
 PROGRAM = "page-classification"
 
 #: Where para_config.txt (the tool version and licences the paradata records) lives.
@@ -159,6 +168,7 @@ PDF_RENDER_DPI = tool_limits.PDF_RENDER_DPI.get()
 #: torch error surfacing as a 500 (a single version). model_registry is torch-free.
 from model_registry import CATEGORIES as _CATEGORIES  # noqa: E402
 from model_registry import resolve_base_model  # noqa: E402
+from page_inputs import flatten_on_white  # noqa: E402
 
 _TOPN_MAX = len(_CATEGORIES)
 
@@ -166,18 +176,66 @@ _TOPN_MAX = len(_CATEGORIES)
 #: Readiness/draining/in-flight state for the §4.6 disposability contract (issue #55).
 _state = ServiceState()
 
+#: True while the start-up warm-up loads the models. The classification endpoints answer 503
+#: until it ends (`_refuse_if_warming`). A separate flag, not `not _state.warm`: a bare
+#: TestClient runs no lifespan, so `_state.warm` stays False there while the endpoints must work.
+_warming = False
+
+#: The warm-up thread of the running server (`lifespan`), read by `_exit_now_if_warming()`.
+_warmup_thread: Optional[threading.Thread] = None
+
+
+def _exit_now_if_warming() -> None:
+    """End the process at once when the server stopped while the models were still loading.
+
+    The warm-up is a daemon thread. In the container the service is PID 1, which ignores the
+    SIGTERM uvicorn raises again after its graceful exit, so `uvicorn.run()` returns and Python's
+    teardown runs while that thread may still be inside torch's native code: on 2026-11-10 and
+    11-14 the `api` image ended with "terminate called without an active exception" and exit
+    139 instead of a clean stop. Nothing is lost by skipping the teardown here: the server has
+    stopped, no request is in flight, and the models never finished loading.
+    """
+    thread = _warmup_thread
+    if thread is None or not thread.is_alive():
+        return
+    import os
+    import sys
+
+    logger.info("Models still loading at shutdown; exiting without interpreter teardown")
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
+def _warm_up() -> None:
+    """Load every model version, then mark the service warm. Runs in the warm-up thread."""
+    global _warming
+    try:
+        manager.warmup()
+    except Exception:  # warmup() handles each model's failure; anything else must not wedge /ready
+        logger.exception("Model warm-up failed; each model loads on its first request instead")
+    finally:
+        _warming = False
+        _state.warm = True
+        logger.info("Models loaded; the service is ready")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Warm up models on startup. Off the event loop: warmup loads several torch
-    # models, and doing that inline would block the loop through the whole startup
-    # (harmless before traffic, but it also delays the first /ready answer a
-    # startupProbe is waiting on).
+    # The models load in a background thread while the server already answers: /health is 200
+    # from the start (the image's HEALTHCHECK and a liveness probe), /ready and the
+    # classification endpoints are 503 until the models are loaded. A first start downloads
+    # about 2.4 GB, and loading them before serving left /health unanswered all that time.
+    # A daemon thread, not asyncio.to_thread: the default executor's threads are joined at
+    # exit, so a SIGTERM during the download would wait for the download to finish.
+    global _warming, _warmup_thread
     logger.info("Warming up models...")
-    await asyncio.to_thread(manager.warmup)
-    _state.warm = True
-    # issue #55: composes with the warmup above rather than replacing it. Flips /ready
-    # to 503 on SIGTERM and waits for in-flight classification to finish before exit.
+    _warming = True
+    _warmup_thread = threading.Thread(target=_warm_up, name="model-warmup", daemon=True)
+    _warmup_thread.start()
+    # issue #55: flips /ready to 503 on SIGTERM and waits for in-flight classification to
+    # finish before exit.
     async with serve_lifecycle(_state):
         yield
     # Cleanup resources on shutdown if necessary
@@ -246,21 +304,46 @@ def _check_version(version: str) -> None:
         )
 
 
+#: What opening an upload raises when its bytes are not an image this service can read. ImportError is
+#: there because ultralytics (the optional YOLO backend, in the image) replaces `PIL.Image.open` for the
+#: whole process once imported: on bytes Pillow cannot identify it tries to install and import `pi-heif`,
+#: and without it that ends in an ImportError, which used to make an unreadable upload a 500.
+_UNREADABLE_IMAGE = (UnidentifiedImageError, OSError, SyntaxError, ImportError)
+
+
 def _open_image(content: bytes) -> Image.Image:
     """Open the uploaded image (its header only), or refuse it: 422 for bytes that are not a
     readable image (atrium-project#32 round 2; the blanket 500 before)."""
     try:
         return Image.open(io.BytesIO(content))
-    except (UnidentifiedImageError, OSError, SyntaxError) as exc:
+    except _UNREADABLE_IMAGE as exc:
         raise HTTPException(status_code=422, detail=f"The upload is not a readable image: {exc}") from exc
 
 
 def _decode_image(image: Image.Image) -> Image.Image:
-    """Decode the pixels as RGB, or refuse a damaged or truncated image with a 422."""
+    """Decode the pixels as RGB, transparency on white as the command line does (since
+    v1.11.0-beta, atrium-project#72), or refuse a damaged or truncated image with a 422."""
     try:
-        return image.convert("RGB")
+        return flatten_on_white(image)
     except (OSError, SyntaxError) as exc:
         raise HTTPException(status_code=422, detail=f"The upload is not a readable image: {exc}") from exc
+
+
+#: Media types that say nothing about the content: an upload sent with one of these is recognised by
+#: its bytes, as the CLI recognises a file (page_inputs.py, atrium-project#72), instead of a 415.
+_GENERIC_MEDIA_TYPES = frozenset({"", "application/octet-stream", "binary/octet-stream"})
+
+
+def _media_type(upload: UploadFile) -> str:
+    return (upload.content_type or "").split(";")[0].strip().lower()
+
+
+def _looks_like_image(content: bytes) -> bool:
+    try:
+        Image.open(io.BytesIO(content))
+    except _UNREADABLE_IMAGE:
+        return False
+    return True
 
 
 def _open_pdf(content: bytes):
@@ -280,7 +363,11 @@ def _open_pdf(content: bytes):
 
 
 def _classify_pdf_pages(
-    content: bytes, version: str, topn: int, selection: Optional[List[Tuple[int, int]]] = None
+    content: bytes,
+    version: str,
+    topn: int,
+    selection: Optional[List[Tuple[int, int]]] = None,
+    per_model: bool = False,
 ) -> List[Dict[str, Any]]:
     """Rasterise the pages of a PDF and classify them — the blocking body of
     ``POST /predict_document``, extracted so it runs in ONE worker thread (issue #55).
@@ -329,10 +416,13 @@ def _classify_pdf_pages(
             with _PDFIUM_LOCK:
                 img = render_page(pdf_document, number - 1, scale, lambda w, h: _check_image_pixels(w, h, what))
 
-            predictions = manager.predict(img, version=version, topn=topn)
-            if isinstance(predictions, dict) and "error" in predictions:
-                raise HTTPException(status_code=500, detail=f"Page {number}: {predictions['error']}")
-            page_results.append({"page": number, "predictions": predictions})
+            result = manager.predict_detailed(img, version=version, topn=topn)
+            if "error" in result:
+                raise HTTPException(status_code=500, detail=f"Page {number}: {result['error']}")
+            entry = {"page_index": number, "predictions": result["predictions"], "models_used": result["models_used"]}
+            if per_model and result.get("per_model") is not None:
+                entry["per_model"] = result["per_model"]
+            page_results.append(entry)
         return page_results
     finally:
         with _PDFIUM_LOCK:
@@ -349,6 +439,17 @@ def _refuse_if_draining() -> None:
     """
     if _state.draining:
         raise HTTPException(status_code=503, detail="Service is shutting down; retry against a live replica.")
+
+
+def _refuse_if_warming() -> None:
+    """Reject work while the start-up warm-up still loads the models.
+
+    A request then would load a model a second time, beside the warm-up thread. /ready is 503
+    for the same span, so a probed deployment sends nothing here; this answers a caller that
+    does not wait for /ready.
+    """
+    if _warming:
+        raise HTTPException(status_code=503, detail="The models are still loading; retry once /ready answers 200.")
 
 
 # Mount frontend
@@ -378,6 +479,13 @@ class ImageResponse(BaseModel):
 
     type: str = Field(description="`image`.")
     predictions: List[PredictionResult] = Field(description="The `topn` best categories, best first.")
+    models_used: List[str] = Field(
+        description=(
+            "The model revisions that produced `predictions` (atrium-project#77): the one asked for, or, with "
+            "`version=all`, all five ensemble members. A member that fails fails the request (500): the answer is "
+            "never an average of fewer models."
+        )
+    )
     #: The limits that shaped this result without refusing it (atrium-project#53,
     #: docs/paradata_schema.md `limits_applied`). None of this service's limits does that
     #: today — each one refuses — so it is `[]`; it is declared so the field is present in
@@ -403,19 +511,29 @@ class ImageResponse(BaseModel):
     )
     paradata: Optional[CreateAction] = Field(
         description=(
-            "The call's provenance: its Process Run Crate `CreateAction` (atrium-project#71 R2). Its `@id` is "
-            "the `run_uuid` stamped into `document_json` when a record was asked for."
+            "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). `object` "
+            "names the original and the record version read by SHA-512; `result` names the record written, with "
+            "the blocks and fields this call wrote."
         )
+    )
+    per_model: Optional[Dict[str, List[PredictionResult]]] = Field(
+        None,
+        description=(
+            "Only with `per_model=true`: each model revision's own `topn` categories, keyed by revision — the "
+            "ensemble members' votes behind `predictions` (the CLI's `--best --save-intermediates`); else null."
+        ),
     )
 
 
 class PagePredictions(BaseModel):
-    """The categories of one PDF page."""
+    """The categories of one PDF page, in the record's field names (atrium-project#84)."""
 
     model_config = ConfigDict(extra="allow")
 
-    page: int = Field(description="The page's physical position in the PDF, 1-based.")
-    page_label: Optional[str] = Field(
+    page_index: int = Field(
+        description="The page's physical position in the PDF, 1-based: the record's `pages[].page_index`."
+    )
+    page: Optional[str] = Field(
         None,
         description=(
             "Only when the `document_json` baseline has a page row with this `page_index`: that row's `page` "
@@ -423,6 +541,16 @@ class PagePredictions(BaseModel):
         ),
     )
     predictions: List[PredictionResult] = Field(description="The `topn` best categories, best first.")
+    models_used: List[str] = Field(
+        description=(
+            "The model revisions that produced this page's `predictions` (atrium-project#77): the one asked for, "
+            "or all five ensemble members; a member that fails fails the request (500)."
+        )
+    )
+    per_model: Optional[Dict[str, List[PredictionResult]]] = Field(
+        None,
+        description="Only with `per_model=true`: each model revision's own `topn` categories for this page.",
+    )
 
 
 class DocumentResponse(BaseModel):
@@ -451,8 +579,9 @@ class DocumentResponse(BaseModel):
     paradata: Optional[CreateAction] = Field(
         None,
         description=(
-            "The call's provenance: its Process Run Crate `CreateAction` (atrium-project#71 R2). Its `@id` is "
-            "the `run_uuid` stamped into `document_json` when a record was asked for."
+            "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). `object` "
+            "names the PDF read (the original, or an office document's rendered PDF: `distribution`) and the record "
+            "version read by SHA-512; `result` names the record written, with the blocks and fields this call wrote."
         ),
     )
 
@@ -487,56 +616,98 @@ _DOCUMENT_JSON_DESC = (
 _PAGES_DESC = (
     "Optional: classify only these pages, 1-based physical positions, e.g. `1,3,5-7`. Empty (the default): every "
     "page. A malformed value, or a page past the end of the PDF, is refused (422); MAX_PDF_PAGES counts the pages "
-    "classified. The response lists only these pages, and only they are written into the record."
+    "classified. The response lists only these pages, and only they are written into the record. In the AMČR "
+    "pipeline: the pages forced to the ATR and the pages with `figure` blocks in the docproc, as the route step "
+    "selects them (`atrium_page_selection.select_pages`; atrium-project#84 decision 4), with "
+    "`page_selection=forced+figures`."
+)
+_PAGE_SELECTION_DESC = (
+    "Optional: the rule the `pages` were selected by, recorded with its statement in the call's paradata "
+    "`parameters.page_selection`, so a page without a category reads as not selected (atrium-project#84 decision "
+    "4): `forced+figures` (the pages forced to the ATR and the pages with figure blocks), `explicit` (the caller's "
+    "own list) or `all`. Empty (the default): `explicit` when `pages` is sent, else `all`. `all` with `pages`, or "
+    "another rule without them, is refused (422)."
+)
+_DISTRIBUTION_DESC = (
+    "Optional: which AMČR distribution the PDF is, as the call's paradata `object` names it: `original`, or "
+    "`rendered-pdf`, an office document's rendered PDF from digital-convert, whose pages the docproc numbers, named "
+    "`stored: false` (atrium-project#84 decision 5; a stand-in name). Empty (the default): `rendered-pdf` when "
+    "the `document_json` record's `source.media_type` is an office document's (DOCX, DOC, ODT, RTF), else "
+    "`original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`)."
+)
+_PER_MODEL_DESC = (
+    "Also return each model revision's own `topn` categories (`per_model`): with `version=all`, the five ensemble "
+    "members' votes behind the averaged `predictions` — what the CLI's `--best --save-intermediates` writes, one "
+    "CSV per model. Default false: the response is as before."
 )
 _DOCUMENT_JSON_OUT_DESC = (
-    "Return a document record even with no baseline uploaded. page-classification is stage 1 "
-    "of the pipeline, so it ORIGINATES the record (the E2E smoke passes it "
-    "`--document-json-out` alone); without this flag the service could accrete onto someone "
-    "else's record but never start one. Mirrors the CLI's `--document-json-out`."
+    "Return a document record even with no baseline uploaded: a standalone run's record holds "
+    "only this tool's blocks, its page rows keyed by `page_index`. In the pipeline the record "
+    "builder (ocr-postprocess) writes the page rows first. Mirrors the CLI's `--document-json-out`."
 )
 
 
-def _open_run(endpoint: str, **config: Any) -> ParadataLogger:
+def _open_run(endpoint: str, version: str, topn: int) -> ParadataLogger:
     """The call's paradata (atrium-project#71 R2), opened before inference.
 
     paradata_dir=None: a service writes no paradata file; the run goes back as the response's
-    `paradata`, and its run_id / run_uuid stamp the record. config_dir: para_config.txt sits
-    under setup/, found from here rather than from the working directory.
+    `paradata`. The record carries no run data (record schema 2.0). config_dir: para_config.txt
+    sits under setup/, found from here rather than from the working directory.
+
+    The settings under run.py's keys (`revision`, `top_n`; atrium-project#84), and the revisions that
+    make the predictions as a parameter, `revisions`, as run.py records them: the five members of the
+    ensemble for `version=all` (the default on both sides), else the one named.
     """
-    return ParadataLogger(
+    from model_registry import REVISION_BEST_MODELS  # noqa: PLC0415
+
+    revisions = list(REVISION_BEST_MODELS) if version == "all" else [version]
+    run = ParadataLogger(
         program=PROGRAM,
-        config={"endpoint": endpoint, **config},
+        config={"endpoint": endpoint, "revision": ",".join(revisions), "top_n": topn},
         paradata_dir=None,
         output_types=["json"],
         config_dir=_PARA_CONFIG_DIR,
     )
+    run.set_parameter("revisions", revisions)
+    return run
 
 
-def _action(
-    run: ParadataLogger,
-    upload_name: str,
-    upload_bytes: bytes,
-    media_type: str,
-    baseline_sent: bool,
-    record: Optional[Dict[str, Any]],
-    predictions: Any,
-) -> Dict[str, Any]:
-    """The call's CreateAction (atrium-project#71 R2): what it read and what it wrote.
+# The AMČR distribution an upload is recorded under (`service/document_json.py`): an image is the
+# document's original; a PDF is the original, or an office document's rendered PDF
+# (`input_distribution`, atrium-project#84 decision 5).
 
-    `object` is the upload and, when one was sent, the record; `result` is the record's blocks
-    this call stamped and the predictions it answers with.
+
+def _page_selection(pages: Optional[str], page_selection: Optional[str]) -> str:
+    """The rule the call's pages were selected by (atrium-project#84 decision 4; `_PAGE_SELECTION_DESC`)."""
+    has_pages = bool(pages and str(pages).strip())
+    rule = (page_selection or "").strip() or (EXPLICIT if has_pages else ALL)
+    if rule not in RULES:
+        raise ValueError(f"{rule!r} is not one of {', '.join(sorted(RULES))}")
+    if rule == ALL and has_pages:
+        raise ValueError("`all` classifies every page: send no `pages` with it")
+    if rule != ALL and not has_pages:
+        raise ValueError(f"`{rule}` names the pages it selected: send them as `pages`")
+    return rule
+
+
+def _action(run: ParadataLogger, pages: Optional[str] = None, page_selection: Optional[str] = None) -> Dict[str, Any]:
+    """The call's CreateAction (paradata 3.0, atrium-project#84): what it read and what it wrote.
+
+    `object` is the upload (added when the run opens: an image or a PDF original, or an office
+    document's rendered PDF, `input_distribution`) by SHA-512 and, when one was sent, the record
+    version read; `result` is the record written, with the blocks and fields
+    this call wrote (both added by the adapter). The predictions are the response, not a stored output, so they are not in
+    `result`. The pages classified are a parameter, with the rule they were selected by and its statement
+    (`page_selection`, atrium-project#84 decision 4).
     """
+    if pages:
+        run.set_parameter("pages", pages)
+    if page_selection:
+        run.set_parameter("page_selection", {"rule": page_selection, "statement": rule_statement(page_selection)})
     run.log_success("json")
     run.log_document_success()
     run.finalize()
-    inputs = [atrium_rocrate.file_entity(upload_name, upload_bytes, media_type=media_type)]
-    if baseline_sent and record is not None:
-        inputs.append(atrium_rocrate.record_entity(str(record.get("doc_id"))))
-    outputs = atrium_rocrate.block_entities(atrium_rocrate.blocks_written(record, run.run_uuid))
-    answer = json.dumps(predictions, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    outputs.append(atrium_rocrate.file_entity("predictions.json", answer, media_type="application/json"))
-    return atrium_rocrate.create_action(run.record, inputs=inputs, outputs=outputs)
+    return atrium_rocrate.action_from_paradata(run.record)
 
 
 async def _read_record_part(document_json: Optional[UploadFile]) -> Optional[bytes]:
@@ -560,7 +731,7 @@ async def _document_json_part(
     wants_record: bool,
     baseline_bytes: Optional[bytes],
     doc_id: str,
-    pages: Sequence[Tuple[str, Any]],
+    pages: Sequence[Tuple[Any, ...]],
     run: Optional[ParadataLogger] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Run this tool's blocks through the CLI's own accretion path, or do nothing.
@@ -637,10 +808,14 @@ async def predict_image(
         None, description=_DOCUMENT_JSON_DESC, json_schema_extra={"contentMediaType": "application/json"}
     ),
     document_json_out: bool = Form(False, description=_DOCUMENT_JSON_OUT_DESC),
+    per_model: bool = Form(False, description=_PER_MODEL_DESC),
 ):
     """Classify a single uploaded image."""
     _refuse_if_draining()
-    if not file.content_type or not file.content_type.startswith("image/"):
+    _refuse_if_warming()
+    media_type = _media_type(file)
+    sniff = media_type in _GENERIC_MEDIA_TYPES
+    if not sniff and not media_type.startswith("image/"):
         # §4.4: a media type this endpoint does not read is 415 `unsupported_media_type` (a
         # 400 before atrium-project#32 round 2), with the accepted type in the body.
         raise AtriumHTTPError(
@@ -649,38 +824,53 @@ async def predict_image(
     _check_version(version)
 
     content = await read_upload_bounded(file, MAX_UPLOAD.get(), "File")
+    if sniff and not _looks_like_image(content):
+        raise AtriumHTTPError(
+            415,
+            "The upload is not an image Pillow reads (sent without an image media type).",
+            reason="unsupported_media_type",
+            accepted=["image/*"],
+        )
     baseline_bytes = await _read_record_part(document_json)
     run = _open_run("/predict_image", version=version, topn=topn)
+    run.add_input(ORIGINAL_DISTRIBUTION, content, media_type=file.content_type)
 
     try:
         image = _open_image(content)  # reads the header only
         _check_image_pixels(image.width, image.height, "The image")
         image = _decode_image(image)
-        # Off the event loop (issue #55): manager.predict() is synchronous torch
+        # Off the event loop (issue #55): manager.predict_detailed() is synchronous torch
         # inference. Called inline in an `async def`, it blocks the ONLY event loop, so
         # uvicorn's SIGTERM handler — an event-loop callback — could not run until the
         # inference returned, which made --timeout-graceful-shutdown meaningless here.
-        predictions = await asyncio.to_thread(manager.predict, image, version=version, topn=topn)
-        if isinstance(predictions, dict) and "error" in predictions:
-            raise HTTPException(status_code=500, detail=predictions["error"])
+        result = await asyncio.to_thread(manager.predict_detailed, image, version=version, topn=topn)
+        if "error" in result:
+            raise HTTPException(status_code=500, detail=result["error"])
+        predictions = result["predictions"]
 
         # A single image is ONE PAGE of a document, and which page is carried in its filename
         # — so the doc_id/page split is utils.doc_id_and_page(), the same derivation run.py's
         # -f path uses, or the service would fork the record it is supposed to accrete onto.
         doc_id, page_key = doc_id_for_image(file.filename)
+        page_index = int(page_key) if str(page_key).isdigit() and int(page_key) >= 1 else 1
         record, schema_err = await _document_json_part(
-            document_json_out or document_json is not None, baseline_bytes, doc_id, [(page_key, predictions)], run
+            document_json_out or document_json is not None,
+            baseline_bytes,
+            doc_id,
+            [(page_key, predictions, page_index)],
+            run,
         )
 
         return ImageResponse(
             type="image",
             predictions=predictions,
+            models_used=result["models_used"],
             limits_applied=[],
             document_json=record,
             document_json_schema_error=schema_err,
-            paradata=_action(
-                run, file.filename, content, file.content_type, baseline_bytes is not None, record, predictions
-            ),
+            # One image is the page classified: rule `all`, as run.py records it for an image.
+            paradata=_action(run, page_selection=ALL),
+            per_model=result.get("per_model") if per_model else None,
         )
     except (HTTPException, LimitExceeded):
         raise
@@ -709,10 +899,16 @@ async def predict_document(
     ),
     document_json_out: bool = Form(False, description=_DOCUMENT_JSON_OUT_DESC),
     pages: Optional[str] = Form(None, description=_PAGES_DESC),
+    per_model: bool = Form(False, description=_PER_MODEL_DESC),
+    distribution: Optional[str] = Form(None, description=_DISTRIBUTION_DESC),
+    page_selection: Optional[str] = Form(None, description=_PAGE_SELECTION_DESC),
 ):
     """Extracts pages from a PDF and classifies each page (or the `pages` selection)."""
     _refuse_if_draining()
-    if not file.content_type or file.content_type != "application/pdf":
+    _refuse_if_warming()
+    media_type = _media_type(file)
+    sniff = media_type in _GENERIC_MEDIA_TYPES
+    if not sniff and media_type != "application/pdf":
         # §4.4: 415 `unsupported_media_type` (a 400 before atrium-project#32 round 2).
         raise AtriumHTTPError(
             415,
@@ -725,10 +921,29 @@ async def predict_document(
         selection = parse_page_selection(pages)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"pages: {exc}.") from exc
+    try:
+        rule = _page_selection(pages, page_selection)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"page_selection: {exc}.") from exc
 
     content = await read_upload_bounded(file, MAX_UPLOAD.get(), "File")
+    if sniff and b"%PDF-" not in content[:1024]:
+        raise AtriumHTTPError(
+            415,
+            "The upload is not a PDF (sent without the application/pdf media type).",
+            reason="unsupported_media_type",
+            accepted=["application/pdf"],
+        )
     baseline_bytes = await _read_record_part(document_json)
-    run = _open_run("/predict_document", version=version, topn=topn, pages=pages)
+    try:
+        source = input_distribution(distribution, baseline_media_type(baseline_bytes))
+    except DistributionMismatch as exc:
+        raise AtriumHTTPError(422, f"distribution: {exc}.", cause="distribution_mismatch") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"distribution: {exc}.") from exc
+    run = _open_run("/predict_document", version=version, topn=topn)
+    # An office document's rendered PDF is named, not stored (atrium-project#84 decision 5).
+    run.add_input(source, content, media_type=file.content_type, stored=source != RENDERED_PDF_DISTRIBUTION)
     # The PDF engine renders every page this route classifies (para_config.txt, conditional).
     run.log_component("pypdfium2")
 
@@ -737,7 +952,7 @@ async def predict_document(
         # MAX_PDF_PAGES sequential torch inferences, and running it inline in an
         # `async def` blocked the event loop — and therefore uvicorn's SIGTERM handler —
         # for the entire duration. See _classify_pdf_pages below.
-        page_results = await asyncio.to_thread(_classify_pdf_pages, content, version, topn, selection)
+        page_results = await asyncio.to_thread(_classify_pdf_pages, content, version, topn, selection, per_model)
 
         # A PDF is a whole document: the pages are its own 1..N, so no filename page-split here —
         # just the canonical doc_id. A baseline that already names its pages (a born-digital record:
@@ -745,15 +960,19 @@ async def predict_document(
         # label, never under a position that may be another page's label
         # (atrium-digital-convert#2).
         labels = baseline_page_labels(baseline_bytes)
-        keys = record_page_keys([r["page"] for r in page_results], labels)
+        keys = record_page_keys([r["page_index"] for r in page_results], labels)
         for result in page_results:
-            if result["page"] in labels:
-                result["page_label"] = labels[result["page"]]
+            if result["page_index"] in labels:
+                result["page"] = labels[result["page_index"]]
         record, schema_err = await _document_json_part(
             document_json_out or document_json is not None,
             baseline_bytes,
             doc_id_for_document(file.filename),
-            [(keys[r["page"]], r["predictions"]) for r in page_results if keys[r["page"]] is not None],
+            [
+                (keys[r["page_index"]], r["predictions"], r["page_index"])
+                for r in page_results
+                if keys[r["page_index"]] is not None
+            ],
             run,
         )
 
@@ -763,9 +982,7 @@ async def predict_document(
             response["document_json"] = record
         if schema_err:
             response["document_json_schema_error"] = schema_err
-        response["paradata"] = _action(
-            run, file.filename, content, file.content_type, baseline_bytes is not None, record, page_results
-        )
+        response["paradata"] = _action(run, pages, rule)
         return response
     except (HTTPException, LimitExceeded):
         raise
@@ -822,4 +1039,10 @@ if __name__ == "__main__":
         # drain on top, and docs/k8s_deployment.md in the hub carries the full grace
         # budget the two have to fit inside. (issue #55)
         timeout_graceful_shutdown=int(os.getenv("GRACEFUL_SHUTDOWN_S", "20")),
+        # LOG_LEVEL governs uvicorn's own records too, its start-up lines and its access log: the level
+        # basicConfig() set above, so `WARN` and the other spellings logging accepts work here too.
+        # Without it uvicorn logged INFO under LOG_LEVEL=WARNING (atrium-project#61).
+        log_level=logging.getLogger().getEffectiveLevel(),
     )
+    # A stop during the warm-up: no teardown beside the warm-up thread's native code.
+    _exit_now_if_warming()

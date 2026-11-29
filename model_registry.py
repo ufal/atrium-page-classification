@@ -17,10 +17,10 @@ import sys
 #
 #   * `atrium_vocab.PAGE_CATEGORIES`              -- the same 11 values, in this order;
 #   * `atrium_vocab.CONCEPTS["page-category"]`    -- one definition per label, lifted
-#     verbatim from README.md's "Categories 🪧" table. The README and the registry carry
-#     the prose; this list carries the binding.
-#   * `atrium_vocab.COLLECTIONS["page-category"]` -- the three orthogonal criteria the
-#     README names, as five `skos:Collection` facets: graphical / tabular / handwritten
+#     verbatim from docs/reference/categories.md's "Definitions" table. That page and the
+#     registry carry the prose; this list carries the binding.
+#   * `atrium_vocab.COLLECTIONS["page-category"]` -- the three orthogonal criteria that
+#     page names, as five `skos:Collection` facets: graphical / tabular / handwritten
 #     / printed / typed. Collections rather than `skos:broader`, because a label belongs
 #     to several facets at once and so has no single parent.
 #
@@ -86,7 +86,7 @@ else:
         print(
             f"[model_registry] NOTE – CATEGORIES and the atrium_vocab 'page-category' scheme disagree: "
             f"only here {_only_here}; only in the registry {_only_registry}. "
-            f"Definitions live in atrium_vocab.CONCEPTS['page-category'] and README.md. "
+            f"Definitions live in atrium_vocab.CONCEPTS['page-category'] and docs/reference/categories.md. "
             f"Nothing is changed: this list stays in training order and remains authoritative here.",
             file=sys.stderr,
         )
@@ -123,23 +123,24 @@ REVISION_TO_BASE_MODEL = {
     "v12.": "timm/tf_efficientnetv2_m.in21k_ft_in1k",
     "v1.3": "timm/tf_efficientnetv2_m.in21k_ft_in1k",
     "v2.3": "google/vit-base-patch16-224",
-    # ── v*.4 retraining set (issue #15) ───────────────────────────────────────
+    # ── v*.4 retraining set (issue #15) and the v*.3 set ──────────────────────
     # These MUST precede the generic single-dot prefixes ("v3.", "v4.", "v5."):
     # run.py resolves the base model with `next(key ... if revision.startswith(key))`
     # (first match wins), so e.g. "v4.4".startswith("v4.") would otherwise grab the
     # generic effnetv2_l entry instead of regnety_160. Explicit entries first → correct.
+    # The v*.3 keys used to follow their generic prefix, so "v4.3.1" resolved to effnetv2_l.
     "v1.4": "timm/tf_efficientnetv2_m.in21k_ft_in1k",
     "v2.4": "google/vit-base-patch16-224",
     "v3.4": "google/vit-base-patch16-384",
     "v4.4": "timm/regnety_160.swag_ft_in1k",
     "v5.4": "google/vit-large-patch16-384",
+    "v3.3": "google/vit-base-patch16-384",
+    "v4.3": "timm/regnety_160.swag_ft_in1k",
+    "v5.3": "google/vit-large-patch16-384",
     # ──────────────────────────────────────────────────────────────────────────
     "v3.": "google/vit-base-patch16-384",
-    "v3.3": "google/vit-base-patch16-384",
     "v4.": "timm/tf_efficientnetv2_l.in21k_ft_in1k",
-    "v4.3": "timm/regnety_160.swag_ft_in1k",
     "v5.": "google/vit-large-patch16-384",
-    "v5.3": "google/vit-large-patch16-384",
     "v6.": "timm/regnety_120.sw_in12k_ft_in1k",
     "v7.": "timm/regnety_160.swag_ft_in1k",
     "v8.": "timm/regnety_640.seer",

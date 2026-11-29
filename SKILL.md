@@ -1,6 +1,6 @@
 ---
 name: atrium-page-classification
-description: Classifies historical document page images (PNG/JPEG) and multipage PDFs into 11 structural categories (text, handwritten, tables, drawings, photos) using fine-tuned ViT / RegNetY / EffNetV2 models. Use this skill to route archival pages to the correct downstream processing pipeline (OCR, HTR, table extraction, image handling).
+description: Classifies historical document page images (PNG/JPEG) and multipage PDFs into 11 structural categories (text, handwritten, tables, drawings, photos) using fine-tuned ViT / RegNetY / EffNetV2 models. Use this skill to tell what an archival page shows; in the ATRIUM route it runs beside the text recognition (ATR) and adds each page's category to the document's record, routing nothing.
 ---
 
 # ATRIUM Page Classification Skill 🪧
@@ -72,7 +72,7 @@ python3 scripts/atrium_classify.py page.png
 python3 scripts/atrium_classify.py document.pdf --topn 5 --format csv
 
 # Several images with a single specific model, raw JSON
-python3 scripts/atrium_classify.py scans/*.png --version v4.3 --format json
+python3 scripts/atrium_classify.py scans/*.png --version v4.4 --format json
 
 # Discover available model versions and categories
 python3 scripts/atrium_classify.py --info
@@ -83,31 +83,27 @@ python3 scripts/atrium_classify.py page.png --base-url https://example.org/atriu
 
 Output rows are `FILE, PAGE, RANK, LABEL, SCORE` (page is `1` for single images).
 
-### 3. ATRIUM Document JSON accretion (optional)
+### 3. The record and the page selection (optional)
 
-Page-classification is stage 1 of the ATRIUM pipeline, so it can either originate a
-document record or accrete its `page_categories` block onto one already produced
-upstream (accretion contract, `docs/document_schema.md` in the hub repo):
+In the ATRIUM route the record builder (ocr-postprocess) writes the record's page rows first; this tool adds
+`page_categories` and each page row's `category` and `category_confidence` (record schema 2.0, the hub's
+[document schema](https://github.com/ufal/atrium-project/blob/test/docs/document_schema.md)). The categories describe the pages; they route nothing.
 
 ```bash
-# originate a fresh record for a document this tool sees first
-python3 scripts/atrium_classify.py page.png --document-json-out \
-    --document-json-out-file page.document.json
-
-# accrete onto an existing baseline (single file only)
-python3 scripts/atrium_classify.py page.png --document-json page.document.json \
-    --document-json-out-file page.document.json
+# The pages of a PDF selected by the pilot's rule: those forced to the ATR and those with figure blocks
+python3 scripts/atrium_classify.py report.pdf --pages 2,5-6 --page-selection forced+figures \
+    --document-json report.document.json --document-json-out-file report.document.json
 ```
 
-Every other tool's block passes through unchanged. An invalid baseline is still
-accepted (rule 6) but the response then also carries `document_json_schema_error` — the
-client prints this as a warning rather than failing.
+The rule and its statement are recorded in the call's paradata, so a page without a category reads as not
+selected. Every other tool's block passes through unchanged. An invalid record is still accepted (rule 6), but the
+response then also carries `document_json_schema_error`; the client prints it as a warning.
 
 ## Agent Guidelines 🤖
 
 1. **Model selection**: Prefer the default `--version all` (average of the 5 best
    fine-tuned models) - it is the most accurate and calibrated option. Use a single
-   version (e.g. `v4.3`) only when the user asks for a specific model, or for faster
+   version (e.g. `v4.4`) only when the user asks for a specific model, or for faster
    throughput on large batches.
 2. **Top-N discipline**: Top-3 covers most pages; use `--topn 5` for material likely to
    be ambiguous. **Do not assert a top-1 label as certain when the top scores are

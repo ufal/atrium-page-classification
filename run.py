@@ -2,17 +2,20 @@ import argparse
 import configparser
 import math
 import os
+import sys
 import time
 from pathlib import Path
 
 from atrium_document_adapter import write_document_record, write_document_records_dir
 
 # from huggingface_hub import create_branch, delete_branch
-from atrium_paradata import ParadataLogger
+from atrium_page_selection import rule_statement
+from atrium_paradata import ParadataLogger, name_only
 from model_registry import CATEGORIES as def_categ
 
 # [NEW] Import from central model registry
-from model_registry import REVISION_BEST_FOLDS, REVISION_BEST_MODELS, REVISION_TO_BASE_MODEL
+from model_registry import REVISION_BEST_FOLDS, REVISION_BEST_MODELS, REVISION_TO_BASE_MODEL, resolve_base_model
+from page_inputs import PDF_FORMAT, is_pdf, parse_formats, pdf_page_keys, remap_pages, render_pdf, scrape
 
 # [Phase 1 / G1] Heavy third-party imports (numpy, pandas, sklearn, and the
 # torch chain via classifier/parallel_best/utils/yolo_classifier) are deferred
@@ -31,6 +34,41 @@ def resolve_fold_column(revision, explicit):
             f"(known: {list(REVISION_BEST_FOLDS.keys())})."
         )
     return fold_column
+
+
+def resolve_revision_base(revision, requested):
+    """The base model to build the classifier from for `revision`: the registry's entry (exact
+    key first, as the service resolves it) wins over a `-b` or config value that differs, and
+    `requested` is kept only when the registry has no entry (e.g. `main`).
+
+    The eval transforms (resize, mean/std) are built from this base and are not rebuilt when the
+    fine-tuned weights load, so `-rev v2.4` on the config's regnety_160 base fed the 224 px ViT
+    384 px images with ImageNet statistics (atrium-project#15)."""
+    return resolve_base_model(revision) or requested
+
+
+def staged_model_paths(models_dir):
+    """The three folders of a staged model folder (`--models-dir`): the fine-tuned models
+    (`model/`, as `run.py --hf` saves them), the base-model cache (`checkpoint/`) and the Hugging
+    Face cache of the processors (`hf/`)."""
+    root = Path(models_dir)
+    return root / "model", root / "checkpoint", root / "hf"
+
+
+def use_staged_models(models_dir, download, environ=None):
+    """Point the run at a staged model folder; returns (model_dir, cp_dir).
+
+    With `download` (`--hf`) the revision is fetched into the folder; without it the run reads
+    the folder only and the Hugging Face libraries are switched offline, so a missing file is an
+    error instead of a download in every job (Galaxy, atrium-project#66). Must run before
+    transformers or huggingface_hub is imported: both read these variables at import time."""
+    environ = os.environ if environ is None else environ
+    model_dir, cp_dir, hf_home = staged_model_paths(models_dir)
+    environ["HF_HOME"] = str(hf_home)
+    if not download:
+        environ["HF_HUB_OFFLINE"] = "1"
+        environ["TRANSFORMERS_OFFLINE"] = "1"
+    return str(model_dir), cp_dir
 
 
 def build_parser(config):
@@ -59,19 +97,48 @@ def build_parser(config):
     config_model_path = f"{model_dir}/model_{hf_version.replace('.', '')}"
 
     parser = argparse.ArgumentParser(description="Page sorter based on ViT / YOLO-cls")
-    parser.add_argument("-f", "--file", type=str, default=None, help="Single page image path")
+    parser.add_argument(
+        "-f",
+        "--file",
+        type=str,
+        default=None,
+        help="A single page image, or a PDF (recognised by its content): every page, or --pages, is classified",
+    )
     parser.add_argument(
         "-ff",
         "--file_format",
         type=str,
         default=config_format,
-        help="File format to look for in the directory (e.g., png or jpeg)",
+        help="File formats to look for in the directory, comma-separated, any case (e.g. png or png,jpg,tif); "
+        "add pdf to render and classify the PDFs too",
+    )
+    parser.add_argument(
+        "--pages",
+        type=str,
+        default=None,
+        help='PDF inputs only: the pages to classify, "1,3,5-7" (1-based), as /predict_document\'s `pages`',
+    )
+    parser.add_argument(
+        "--page-selection",
+        type=str,
+        default=None,
+        choices=["forced+figures", "explicit", "all"],
+        help="the rule --pages were selected by, recorded with its statement in the paradata (atrium-project#84 "
+        "decision 4): forced+figures (the pages forced to the ATR and those with figure blocks), explicit or all; "
+        "default explicit with --pages, else all",
     )
     parser.add_argument("-d", "--directory", type=str, default=None, help="Path to folder with unprocessed pages")
     parser.add_argument(
         "-m", "--model", type=str, default=config_model_path, help="Path to the folder with model subfolders"
     )
     parser.add_argument("-b", "--base", type=str, default=config_base_model, help="Repository of the base model")
+    parser.add_argument(
+        "--models-dir",
+        type=str,
+        default=None,
+        help="A staged model folder (model/, checkpoint/, hf/). With --hf the revision is downloaded "
+        "into it; without --hf the run reads only this folder, offline",
+    )
     parser.add_argument(
         "-rev", "--revision", type=str, default=None, help="HuggingFace revision (e.g. `main`, `vN.0` or `vN.M`)"
     )
@@ -182,6 +249,13 @@ def build_parser(config):
         help="Fold column to read from --folds_csv (e.g. fold1). If omitted, it is auto-resolved per "
         "revision from REVISION_BEST_FOLDS.",
     )
+    parser.add_argument(
+        "--eval_dir",
+        type=str,
+        default=config.get("EVAL", "FOLDER_PAGES"),
+        help="Folder with one sub-folder per category to evaluate on with --eval "
+        "(default: [EVAL] FOLDER_PAGES). With --folds_csv, only the fold's test pages in it are scored.",
+    )
 
     # Document JSON Integration Arguments — config-driven defaults, mirroring --folds_csv above.
     parser.add_argument(
@@ -254,7 +328,44 @@ def main(argv=None):
 
     # [Phase 1] Early CLI validation
     if args.topn < 1 or args.topn > len(def_categ):
-        raise ValueError(f"Invalid --topn value {args.topn}: must be between 1 and {len(def_categ)}.")
+        # A usage error (exit 2), as the --pages errors below and as the service's 422 for `topn`,
+        # not a traceback.
+        parser.error(f"invalid --topn value {args.topn}: must be between 1 and {len(def_categ)}")
+    if args.document_json_out and not args.file and (args.dir or args.directory is not None):
+        # It used to be ignored without a word; a -d run writes one record per document.
+        parser.error("--document-json-out names ONE record: with -d use --document-json-out-dir (a directory)")
+    if args.pages is not None:
+        from service.document_json import parse_page_selection
+
+        try:
+            parse_page_selection(args.pages)
+        except ValueError as exc:
+            parser.error(f"--pages: {exc}")
+    if args.page_selection == "all" and args.pages:
+        parser.error("--page-selection all classifies every page: give no --pages with it")
+    if args.page_selection not in (None, "all") and not args.pages:
+        parser.error(f"--page-selection {args.page_selection} names the pages it selected: give them as --pages")
+
+    if args.models_dir:
+        # The weights staged once, read by every run (atrium-project#66): fill the folder with
+        # `--hf -rev <revision> --models-dir DIR`, then classify with `--models-dir DIR` alone.
+        if not args.hf and not Path(args.models_dir).is_dir():
+            parser.error(f"--models-dir {args.models_dir}: no such folder; stage the models into it with --hf first")
+        default_model_path = config_model_path
+        model_dir, cp_dir = use_staged_models(args.models_dir, download=args.hf)
+        config_model_path = f"{model_dir}/{config_model_name_local}"
+        if args.model == default_model_path:
+            args.model = config_model_path
+
+    # The service's default (`version=all`, atrium-project#84): classifying without `-rev`, a local
+    # `-m` checkpoint or `--yolo` runs the five-model ensemble, as `--best` does. `-rev main` is the
+    # one model this used to default to; training, evaluation and weight averaging keep one revision.
+    if (
+        not (args.train or args.eval or args.yolo or args.best or args.average)
+        and args.revision is None
+        and args.model == config_model_path
+    ):
+        args.best = True
 
     input_dir = Path(config_input_dir) if args.directory is None else Path(args.directory)
     top_N, raw, chunked_result_record = args.topn, args.raw, args.chunk
@@ -283,15 +394,13 @@ def main(argv=None):
 
         revision_model_name_local = f"model_{args.revision.replace('.', '')}"
         args.model = f"{model_dir}/{revision_model_name_local}"
-        rev_code = next(key for key in revision_to_base_model.keys() if args.revision.startswith(key))
+        revision_base = resolve_revision_base(args.revision, args.base)
 
-        if args.base != config_base_model:
-            print(
-                f"Base model {config_base_model} does not match the revision {args.revision}. Using {revision_to_base_model[rev_code]} instead."
-            )
-            args.base = revision_to_base_model[rev_code]
+        if args.base != revision_base:
+            print(f"Base model {args.base} does not match the revision {args.revision}. Using {revision_base} instead.")
+            args.base = revision_base
         else:
-            print(f"Using base model\t{config_base_model} from CONFIG,\trevision\t{args.revision}.")
+            print(f"Using base model\t{args.base},\trevision\t{args.revision}.")
 
         if args.revision == "main":
             print(
@@ -300,14 +409,28 @@ def main(argv=None):
             )
 
     # ── paradata init ─────────────────────────────────────────────────────────
+    # The revisions that make the predictions, as the run uses them: `--best` runs the five
+    # REVISION_BEST_MODELS from the models folder, whatever `-rev` or the config name. Their paradata
+    # used to record the configured revision (`main`) and its folder instead (atrium-project#84: a
+    # model revision is a parameter that shaped the output).
+    _best_run = bool(getattr(args, "best", False)) and not args.yolo
+    if _best_run:
+        _run_revisions = list(revision_best_models)
+        _run_model_path = str(model_dir)
+        _run_base_model = ",".join(revision_best_models[rev] for rev in _run_revisions)
+    else:
+        _run_revisions = [args.revision] if getattr(args, "revision", None) else []
+        _run_model_path = args.model if hasattr(args, "model") else config.get("SETUP", "model", fallback="")
+        _run_base_model = args.yolo_base if args.yolo else args.base
+    # Settings only (atrium-project#84 decision 1): the images and PDFs read and the tables and plots
+    # written are inputs/outputs entries by file name and SHA-512 (`_name_run_files`); a local model is
+    # named by its folder, a Hugging Face id stays as given.
     _paradata_cfg = {
-        "model_path": args.model if hasattr(args, "model") else config.get("SETUP", "model", fallback=""),
-        "revision": args.revision if hasattr(args, "revision") else config.get("HF", "revision", fallback=""),
-        "base_model": args.yolo_base if args.yolo else config.get("SETUP", "base_model", fallback=""),
+        "model_path": name_only(_run_model_path, local_only=True),
+        "revision": ",".join(_run_revisions) if _run_revisions else config.get("HF", "revision", fallback=""),
+        "base_model": _run_base_model,
         "top_n": args.topn if hasattr(args, "topn") else config.get("SETUP", "top_n", fallback=""),
         "batch_size": config.get("SETUP", "batch", fallback=""),
-        "input_path": str(args.file or args.directory or config.get("INPUT", "FOLDER_INPUT", fallback="")),
-        "inner_dirs": config.get("SETUP", "inner", fallback=""),
         "file_format": args.file_format if hasattr(args, "file_format") else "png",
         "mode": "file" if (hasattr(args, "file") and args.file) else "directory",
         "raw_output": str(getattr(args, "raw", False)),
@@ -322,6 +445,15 @@ def main(argv=None):
         output_types=["csv", "png"],
         config_dir=str(cur / "setup"),
     )
+    if _run_revisions and not args.yolo:
+        _paradata_logger.set_parameter("revisions", _run_revisions)
+    if getattr(args, "pages", None):
+        # The pages classified, as the service records them (atrium-project#84 decision 4).
+        _paradata_logger.set_parameter("pages", args.pages)
+    _page_rule = args.page_selection or ("explicit" if getattr(args, "pages", None) else "all")
+    _paradata_logger.set_parameter("page_selection", {"rule": _page_rule, "statement": rule_statement(_page_rule)})
+    _run_started = time.time()
+    _read_inputs: list = []
     # ── end paradata init ─────────────────────────────────────────────────────
 
     print("Arguments:")
@@ -329,10 +461,10 @@ def main(argv=None):
         if getattr(args, arg) is not None and getattr(args, arg) is not False and getattr(args, arg) != 0:
             print(arg, "\t=\t", getattr(args, arg))
 
-    if not output_dir.is_dir():
-        os.makedirs(output_dir)
-        os.makedirs(f"{output_dir}/tables")
-        os.makedirs(f"{output_dir}/plots")
+    # Each folder on its own: the paradata logger above has already made `<output>/paradata`, so
+    # "output folder missing" no longer means "tables and plots missing".
+    for folder in ("tables", "plots"):
+        os.makedirs(output_dir / folder, exist_ok=True)
 
     if not cp_dir.is_dir():
         os.makedirs(cp_dir)
@@ -341,6 +473,7 @@ def main(argv=None):
         os.makedirs(model_dir)
 
     # ── [FIX] EARLY EXIT FOR EMPTY INFERENCE INPUTS ───────────────────────────
+    formats = parse_formats(args.file_format)
     if not args.train and not args.eval and not args.average and not args.hf:
         _test_images = []
         if args.file is not None and Path(args.file).is_file():
@@ -348,9 +481,7 @@ def main(argv=None):
         elif args.dir or args.directory is not None:
             if Path(input_dir).is_dir():
                 if args.inner:
-                    from utils import directory_scraper  # lazy: utils pulls matplotlib/sklearn
-
-                    _test_images = directory_scraper(Path(input_dir), args.file_format)
+                    _test_images = scrape(input_dir, formats, inner=True)
                 else:
                     _test_images = [f for f in os.listdir(input_dir) if not f.startswith(".")]
 
@@ -368,19 +499,20 @@ def main(argv=None):
     from sklearn.metrics import classification_report
 
     from classifier import ImageClassifier, average_model_weights, split_data_80_10_10, split_data_from_folds
-    from parallel_best import run_best_models  # memory-aware best-models engine + averaging
+    from parallel_best import EnsembleMemberError, run_best_models  # memory-aware best-models engine + averaging
     from utils import (
         collect_images,
         confusion_plot,
         dataframe_results,
-        directory_scraper,
         doc_id_and_page,
         keep_readable,
         tolerate_scan_quirks,
     )
     from yolo_classifier import YOLOClassifier
 
-    tolerate_scan_quirks()  # batch runs decode truncated scans; the service refuses them
+    # Training and evaluation decode truncated scans; classification treats one as an unreadable
+    # page, as the service refuses it (atrium-project#84).
+    tolerate_scan_quirks(truncated=bool(args.train or args.eval))
 
     # ── data loading (train / eval) ───────────────────────────────────────────
     if args.train or args.eval:
@@ -396,7 +528,7 @@ def main(argv=None):
             _paradata_logger.log_component("lindat_dataset")
 
     if args.eval:
-        data_dir = config.get("EVAL", "FOLDER_PAGES")
+        data_dir = args.eval_dir
         testfiles, testLabels, categories = collect_images(data_dir)
 
         if args.folds_csv:
@@ -405,6 +537,9 @@ def main(argv=None):
             _, _, testfiles, _, _, testLabels = split_data_from_folds(
                 testfiles, testLabels, args.folds_csv, fold_column, safe_check=False
             )
+        # The TRUE column of every evaluation table is the dataset's annotation (CC BY-NC 4.0), as for --train.
+        _paradata_logger.log_component("lindat_dataset")
+        _eval_inputs = len(testfiles)  # counted before evaluation: unreadable pages are inputs too
 
     # ── single classifier instantiation (YOLO or standard) ───────────────────
     if args.yolo:
@@ -533,7 +668,7 @@ def main(argv=None):
 
                 rdf, raw_df = dataframe_results(testfiles, test_predictions, categories, top_N, raw_prediction)
                 rdf["TRUE"] = [categories[label] for label in test_labels_indices]
-                rdf.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+                rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
                 rdf.to_csv(
                     f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST.csv",
                     index=False,
@@ -541,7 +676,7 @@ def main(argv=None):
 
                 if raw:
                     raw_df["TRUE"] = [categories[label] for label in test_labels_indices]
-                    raw_df.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+                    raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
                     raw_df.to_csv(
                         f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_RAW.csv",
                         index=False,
@@ -621,7 +756,7 @@ def main(argv=None):
 
                     rdf, raw_df = dataframe_results(testfiles, test_predictions, categories, top_N, raw_prediction)
                     rdf["TRUE"] = [categories[label] for label in test_labels_indices]
-                    rdf.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+                    rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
                     rdf.to_csv(
                         f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_FOLD_{i + 1}.csv",
                         index=False,
@@ -629,7 +764,7 @@ def main(argv=None):
 
                     if raw:
                         raw_df["TRUE"] = [categories[label] for label in test_labels_indices]
-                        raw_df.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+                        raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
                         raw_df.to_csv(
                             f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_RAW_FOLD_{i + 1}.csv",
                             index=False,
@@ -661,6 +796,17 @@ def main(argv=None):
     if args.hf:
         if args.yolo:
             print("[YOLO] --hf is not supported for YOLO models. Skipping hub download.")
+        elif args.best:
+            # The ensemble (the default, or --best): every member not yet in the models folder is
+            # fetched from the Hub and saved there, where the ensemble reads it (atrium-project#84).
+            for rev, member_base in revision_best_models.items():
+                member_path = Path(model_dir) / f"model_{rev.replace('.', '')}"
+                if member_path.is_dir() and any(member_path.iterdir()):
+                    continue
+                print(f"Fetching ensemble member {rev} ({member_base}) into {member_path} …")
+                member = ImageClassifier(checkpoint=member_base, num_labels=len(categories), store_dir=str(cp_dir))
+                member.load_from_hub(config.get("HF", "repo_name"), rev)
+                member.save_model(str(member_path))
         else:
             # ----------------------------------------------
             # ----- UNCOMMENT for pushing to HF repo -------
@@ -706,22 +852,24 @@ def main(argv=None):
         )
         for path in skipped:
             _paradata_logger.log_skip(path, "unreadable image")
+        _eval_processed = len(testfiles)
 
         rdf, raw_df = dataframe_results(testfiles, eval_predictions, categories, top_N, raw_prediction)
         number_of_rows = len(rdf.index)
 
         rdf["TRUE"] = [categories[i] for i in test_labels_indices]
-        rdf.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+        rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
         rdf.to_csv(
             f"{output_dir}/tables/{time_stamp}_{number_of_rows}_{revision_model_name_local}_TOP-{top_N}_EVAL.csv",
             sep=",",
             index=False,
         )
+        _paradata_logger.log_success("csv")
         print(f"Evaluation results for TOP-{top_N} predictions are recorded into {output_dir}/tables/ directory")
 
         if raw:
             raw_df["TRUE"] = [categories[i] for i in test_labels_indices]
-            raw_df.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+            raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
             raw_df.to_csv(
                 f"{output_dir}/tables/{time_stamp}_{number_of_rows}_{revision_model_name_local}_EVAL_RAW.csv",
                 sep=",",
@@ -768,10 +916,91 @@ def main(argv=None):
             print(f"Could not determine base model for pattern: {args.average_pattern}")
 
     # ── inference ─────────────────────────────────────────────────────────────
-    _total_inputs = 0
+    _total_inputs = _eval_inputs if args.eval else 0  # an evaluation's pages are its inputs
+
+    # PDFs are rendered page by page with the service's renderer (page_inputs.py,
+    # atrium-project#72): `-f x.pdf`, and the PDFs of `-d` when `-ff` names pdf. Their pages then
+    # take the batch path, as the pages of a directory do.
+    import tempfile
+
+    _render_root = tempfile.TemporaryDirectory(prefix="page_classification_pdf_")
+    pdf_pages = {}  # doc_id -> physical page numbers rendered
+
+    def _render(pdf_path):
+        _read_inputs.append(pdf_path)
+        try:
+            doc_id, rendered = render_pdf(pdf_path, Path(_render_root.name) / str(len(pdf_pages)), pages=args.pages)
+        except ValueError as exc:
+            # A selection past the last page: the service's 422 `pages: …`, here exit 2 (it was a traceback).
+            parser.error(f"--pages: {exc}.")
+        pdf_pages[doc_id] = [number for number, _ in rendered]
+        _paradata_logger.log_component("pypdfium2")
+        print(f"Rendered {len(rendered)} page(s) of {pdf_path} as {doc_id}-<page>.png")
+        return [path for _, path in rendered]
+
+    single_pdf = args.file is not None and is_pdf(args.file)
+    if args.file is not None and not args.document_json_out and args.document_json_out_dir:
+        # -f with the batch flags: the record goes into the directory under its doc_id, and the
+        # baseline is taken from --document-json-dir, as a -d run would take it.
+        from service.document_json import doc_id_for_document
+
+        _doc = doc_id_for_document(Path(args.file).name) if single_pdf else doc_id_and_page(args.file)[0]
+        args.document_json_out = str(Path(args.document_json_out_dir) / f"{_doc}.document.json")
+        if not args.document_json and args.document_json_dir:
+            candidate = Path(args.document_json_dir) / f"{_doc}.document.json"
+            args.document_json = str(candidate) if candidate.is_file() else None
+
+    def _baseline_of(doc_id):
+        if single_pdf:
+            return args.document_json
+        if args.document_json_dir:
+            return str(Path(args.document_json_dir) / f"{doc_id}.document.json")
+        return None
+
+    def _unreadable_documents():
+        """The documents with a page image that could not be read: their records are not written
+        (D13, atrium-project#84), as the service refuses such a page; a missing category would read
+        as "not selected"."""
+        return {
+            doc_id_and_page(entry.get("file") or "")[0]
+            for entry in getattr(_paradata_logger, "_skipped", [])
+            if entry.get("reason") == "unreadable image"
+        }
+
+    def _write_records(rdf, csv_ref):
+        """The records of a batch: a rendered PDF's pages under the record's own page keys
+        (a born-digital record's labels, as /predict_document writes them), then the adapter.
+        A document with an unreadable page gets no record."""
+        failed = _unreadable_documents()
+        if failed and "FILE" in rdf.columns:
+            for doc_id in sorted(failed):
+                _paradata_logger.log_skip(f"{doc_id}.document.json", "a page image could not be read: no record")
+                print(f"[record] {doc_id}: a page image could not be read; its record is not written.")
+            rdf = rdf[~rdf["FILE"].astype(str).isin(failed)]
+        rows = rdf
+        for doc_id, numbers in pdf_pages.items():
+            rows = remap_pages(rows, doc_id, pdf_page_keys(numbers, _baseline_of(doc_id)))
+        if single_pdf:
+            write_document_record(
+                rdf=rows,
+                document_json=args.document_json,
+                document_json_out=args.document_json_out,
+                paradata_logger=_paradata_logger,
+                strict=args.strict_document_json,
+            )
+        else:
+            write_document_records_dir(
+                rdf=rows,
+                document_json_dir=args.document_json_dir,
+                document_json_out_dir=args.document_json_out_dir,
+                paradata_logger=_paradata_logger,
+                strict=args.strict_document_json,
+            )
+
     try:
-        if args.file is not None:
+        if args.file is not None and not single_pdf:
             _total_inputs += 1
+            _read_inputs.append(args.file)
             if not args.best:
                 pred_scores = classifier.top_n_predictions(args.file, top_N)
 
@@ -781,6 +1010,22 @@ def main(argv=None):
                 print(f"File {args.file} predicted:")
                 for lab, sc in zip(labels, scores):
                     print(f"\t{lab}:  {round(sc * 100, 2)}%")
+
+                # The same table a -d run writes, one row (atrium-project#72): -f printed only.
+                raw_scores = None
+                if raw:
+                    # --raw for one image too (it was ignored): every category's probability.
+                    _, raw_scores = classifier.infer_dataloader(
+                        classifier.create_dataloader([args.file], 1), top_N, raw=True
+                    )
+                single_csv, single_raw = dataframe_results([args.file], [pred_scores], categories, top_N, raw_scores)
+                single_csv_path = f"{output_dir}/tables/{time_stamp}_{revision_model_name_local}_TOP-{top_N}.csv"
+                single_csv.to_csv(single_csv_path, sep=",", index=False)
+                print(f"Results for TOP-{top_N} predictions are recorded into {single_csv_path}")
+                if single_raw is not None:
+                    raw_path = f"{output_dir}/tables/{time_stamp}_{revision_model_name_local}_RAW.csv"
+                    single_raw.to_csv(raw_path, sep=",", index=False)
+                    print(f"RAW Results are recorded into {raw_path}")
 
                 if args.document_json_out:
                     # (atrium-project#10, D3) This used to carry its own copy of the
@@ -802,7 +1047,6 @@ def main(argv=None):
                         rdf=single_rdf,
                         document_json=args.document_json,
                         document_json_out=args.document_json_out,
-                        classification_csv_ref=None,
                         paradata_logger=_paradata_logger,
                         strict=args.strict_document_json,
                     )
@@ -844,19 +1088,29 @@ def main(argv=None):
                                 rdf=avg_df,
                                 document_json=args.document_json,
                                 document_json_out=args.document_json_out,
-                                classification_csv_ref=avg_csv_path,
                                 paradata_logger=_paradata_logger,
                                 strict=args.strict_document_json,
                             )
 
-        if args.dir or args.directory is not None:
-            print(f"Starting inference of {input_dir}, saving results in chunks...")
-
-            if args.inner:
-                test_images = sorted(directory_scraper(Path(input_dir), args.file_format))
+        if single_pdf or args.dir or args.directory is not None:
+            if single_pdf:
+                print(f"Starting inference of the pages of {args.file}...")
+                test_images = _render(args.file)
             else:
-                test_images = sorted(os.listdir(input_dir))
-                test_images = [os.path.join(input_dir, img) for img in test_images]
+                print(f"Starting inference of {input_dir}, saving results in chunks...")
+                if args.inner:
+                    found = scrape(input_dir, formats, inner=True)
+                else:
+                    found = sorted(os.path.join(input_dir, img) for img in os.listdir(input_dir))
+                test_images = []
+                for path in found:
+                    # A PDF is rendered, not opened as an image: in --no-inner mode whatever its
+                    # name, otherwise when -ff names pdf.
+                    if is_pdf(path) and (not args.inner or PDF_FORMAT in formats):
+                        test_images.extend(_render(path))
+                    elif Path(path).suffix.lower() != f".{PDF_FORMAT}":
+                        test_images.append(path)
+                        _read_inputs.append(path)
 
             _total_inputs = len(test_images)
 
@@ -875,7 +1129,7 @@ def main(argv=None):
 
                     _paradata_logger.log_success("csv", len(rdf.index))
 
-                    rdf.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+                    rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
                     top_out_path = f"{output_dir}/tables/{time_stamp}_{revision_model_name_local}_TOP-{top_N}.csv"
                     rdf.to_csv(
                         top_out_path,
@@ -884,17 +1138,10 @@ def main(argv=None):
                     )
                     print(f"Results for TOP-{top_N} predictions are recorded into {output_dir}/tables/ directory")
 
-                    write_document_records_dir(
-                        rdf=rdf,
-                        document_json_dir=args.document_json_dir,
-                        document_json_out_dir=args.document_json_out_dir,
-                        classification_csv_ref=top_out_path,
-                        paradata_logger=_paradata_logger,
-                        strict=args.strict_document_json,
-                    )
+                    _write_records(rdf, top_out_path)
 
                     if raw:
-                        raw_df.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+                        raw_df = raw_df.sort_values(["FILE", "PAGE"], ascending=[True, True])
                         raw_df.to_csv(
                             f"{output_dir}/tables/{time_stamp}_{revision_model_name_local}_RAW.csv",
                             sep=",",
@@ -931,19 +1178,12 @@ def main(argv=None):
                         )
 
                         _paradata_logger.log_success("csv", len(rdf_chunk.index))
-                        rdf_chunk.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+                        rdf_chunk = rdf_chunk.sort_values(["FILE", "PAGE"], ascending=[True, True])
 
                         write_header = not os.path.exists(top_out_path)
                         rdf_chunk.to_csv(top_out_path, sep=",", index=False, mode="a", header=write_header)
 
-                        write_document_records_dir(
-                            rdf=rdf_chunk,
-                            document_json_dir=args.document_json_dir,
-                            document_json_out_dir=args.document_json_out_dir,
-                            classification_csv_ref=top_out_path,
-                            paradata_logger=_paradata_logger,
-                            strict=args.strict_document_json,
-                        )
+                        _write_records(rdf_chunk, top_out_path)
 
                         if write_header:
                             print(f"Created and wrote TOP-{top_N} daily file: {top_out_path} (chunk {chunk_idx})")
@@ -952,7 +1192,7 @@ def main(argv=None):
 
                         if raw:
                             if raw_df_chunk is not None and not raw_df_chunk.empty:
-                                raw_df_chunk.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+                                raw_df_chunk = raw_df_chunk.sort_values(["FILE", "PAGE"], ascending=[True, True])
 
                             write_header_raw = not os.path.exists(raw_out_path)
                             raw_df_chunk.to_csv(raw_out_path, sep=",", index=False, mode="a", header=write_header_raw)
@@ -968,15 +1208,15 @@ def main(argv=None):
 
                     if os.path.exists(top_out_path):
                         final_top_df = pd.read_csv(top_out_path)
-                        final_top_df.sort_values(["FILE", "PAGE"], ascending=[True, True], inplace=True)
+                        final_top_df = final_top_df.sort_values(["FILE", "PAGE"], ascending=[True, True])
                         final_top_df.to_csv(top_out_path, sep=",", index=False)
                         print(f"Final TOP-{top_N} daily file sorted by FILE and PAGE.")
 
                     if raw and os.path.exists(raw_out_path):
                         final_raw_df = pd.read_csv(raw_out_path)
-                        final_raw_df.sort_values(categories, ascending=[False] * len(categories), inplace=True)
+                        final_raw_df = final_raw_df.sort_values(["FILE", "PAGE"], ascending=[True, True])
                         final_raw_df.to_csv(raw_out_path, sep=",", index=False)
-                        print("Final RAW daily file sorted by category scores.")
+                        print("Final RAW daily file sorted by FILE and PAGE, as the TOP file.")
 
             else:  # args.best == True
                 if args.yolo:
@@ -1001,19 +1241,43 @@ def main(argv=None):
                         print(f"Averaged results for TOP-{top_N} predictions → {avg_csv_path}")
                         avg_df = pd.read_csv(avg_csv_path)
 
-                        write_document_records_dir(
-                            rdf=avg_df,
-                            document_json_dir=args.document_json_dir,
-                            document_json_out_dir=args.document_json_out_dir,
-                            classification_csv_ref=avg_csv_path,
-                            paradata_logger=_paradata_logger,
-                            strict=args.strict_document_json,
-                        )
+                        _write_records(avg_df, avg_csv_path)
 
+    except EnsembleMemberError as exc:
+        # As the service's request fails: nothing of an incomplete ensemble is a result (D13).
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        _paradata_logger.fail(str(exc))
+        return 1
     finally:
-        _paradata_logger.finalize(_total_inputs)
+        _name_run_files(_paradata_logger, _read_inputs, output_dir, _run_started)
+        # An evaluation counts the pages it scored, not the tables and plots it wrote.
+        _paradata_logger.finalize(_total_inputs, _eval_processed if args.eval else None)
+        _render_root.cleanup()
 
-    return 0
+    # A page image that could not be read fails its document (no record), and the run says so.
+    return 1 if not (args.train or args.eval) and _unreadable_documents() else 0
+
+
+def _name_run_files(logger, inputs, output_dir, since: float) -> None:
+    """Name the files a run read and wrote, by file name and SHA-512, never by path (atrium-project#84
+    decision 1): the images and PDFs it read (`inputs`), and the files it wrote under the results folder
+    (`output_dir`: tables, statistics, plots) since it started. The paradata folder and the records
+    (`*.document.json`, named by their distribution, `atrium/document-json`) are left out."""
+    logger.add_input_files(*[p for p in dict.fromkeys(inputs) if p and os.path.isfile(p)])
+    root = Path(output_dir)
+    written = []
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            parts = path.relative_to(root).parts
+            if (
+                path.is_file()
+                and "paradata" not in parts
+                and not any(part.startswith(".") for part in parts)
+                and not path.name.endswith(".document.json")
+                and path.stat().st_mtime >= since - 1.0
+            ):
+                written.append(path)
+    logger.add_output_files(*written)
 
 
 if __name__ == "__main__":

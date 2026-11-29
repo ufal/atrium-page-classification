@@ -13,13 +13,12 @@ Usage:
     python3 scripts/atrium_classify.py *.png --version v4.3 --format json
     python3 scripts/atrium_classify.py --info
 
-    # ATRIUM Document JSON accretion (docs/document_schema.md, issue #13):
-    # accrete this tool's page_categories block onto an existing baseline record
+    # The document's record (record schema 2.0, built by ocr-postprocess): add page_categories and
+    # pages[].category to it
     python3 scripts/atrium_classify.py page.png --document-json in.document.json \
         --document-json-out-file out.document.json
-    # or originate a fresh record (page-classification is stage 1 of the pipeline)
-    python3 scripts/atrium_classify.py page.png --document-json-out \
-        --document-json-out-file out.document.json
+    # The pages of a PDF selected by the pilot's rule (forced to the ATR, or with figure blocks)
+    python3 scripts/atrium_classify.py report.pdf --pages 2,5-6 --page-selection forced+figures
 
 Exit codes:
     0 - success
@@ -136,13 +135,15 @@ def classify_file(
     topn: int,
     document_json: Optional[Path] = None,
     document_json_out: bool = False,
+    pages: Optional[str] = None,
+    page_selection: Optional[str] = None,
 ) -> dict:
     """Route a file to /predict_image or /predict_document based on its suffix.
 
-    `document_json`/`document_json_out` opt into the ATRIUM Document JSON accretion
-    contract (docs/document_schema.md): upload an existing baseline to accrete onto, and/or
-    ask the service to emit a record even with no baseline (page-classification can
-    originate one, being stage 1 of the pipeline).
+    `document_json`/`document_json_out` opt into the record (record schema 2.0): send the record
+    the record builder (ocr-postprocess) wrote, and get it back with `page_categories` and each
+    page row's `category`. `pages` and `page_selection` (PDF only) say which pages to classify
+    and by what rule: in the AMČR pilot, the pages forced to the ATR and those with figure blocks.
     """
     suffix = path.suffix.lower()
     if suffix in IMAGE_SUFFIXES:
@@ -163,6 +164,10 @@ def classify_file(
         return {}
 
     fields = {"version": version, "topn": topn}
+    if endpoint == "/predict_document" and pages:
+        fields["pages"] = pages
+        if page_selection:
+            fields["page_selection"] = page_selection
     if document_json_out:
         fields["document_json_out"] = "true"
     files = {"file": path}
@@ -221,16 +226,22 @@ def main() -> None:
         "--format", choices=["table", "csv", "json"], default="table", help="output format (default: table)"
     )
     parser.add_argument("--info", action="store_true", help="print available models and categories, then exit")
+    parser.add_argument("--pages", help="PDF: the pages to classify, e.g. 2-3,7 (default: every page)")
+    parser.add_argument(
+        "--page-selection",
+        choices=["explicit", "forced+figures"],
+        help="PDF with --pages: the rule they were selected by, recorded in the paradata",
+    )
     parser.add_argument(
         "--document-json",
         metavar="PATH",
-        help="baseline ATRIUM Document JSON to accrete this tool's page_categories block onto "
-        "(docs/document_schema.md); requires exactly one input file",
+        help="the document's record (built by ocr-postprocess) to add page_categories and pages[].category to; "
+        "requires exactly one input file",
     )
     parser.add_argument(
         "--document-json-out",
         action="store_true",
-        help="ask the service to originate/return a document record even with no --document-json baseline",
+        help="ask the service to return the record with this tool's blocks",
     )
     parser.add_argument(
         "--document-json-out-file",
@@ -276,6 +287,8 @@ def main() -> None:
             topn=args.topn,
             document_json=document_json_path,
             document_json_out=args.document_json_out,
+            pages=args.pages,
+            page_selection=args.page_selection,
         )
         if result:
             raw_results[path.name] = result
