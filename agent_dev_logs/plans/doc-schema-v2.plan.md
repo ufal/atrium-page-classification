@@ -1,5 +1,7 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): page-classification's part
 
+> _**Refreshed 2026-11-30** (Status — 11-30: the paradata file names, for v2.0.1-beta)._
+>
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #80; the skill branch, #81; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
@@ -18,6 +20,8 @@
 > contract digest.
 > This file is the repository's slice only. It replaces the 11-11 slice of the same name, which had the classifier
 > on every PDF and image; 12 November changes that._
+
+**Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): paradata file names that cannot collide (`<run_id>-<8 hex>_<program>.json`). See "Status — 11-30".**
 
 **Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
 paradata 3.0 (atrium-project#84, atrium-project#10): the command line defaults to the five-model ensemble, as the
@@ -183,6 +187,12 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
   needs next") contradict H3 and D33: digital-convert's verdict decides which pages go to the ATR. The CAA paper has
   the same point (hub `digests/13.findings.md`, M2).
 - **aiscr-docs-pipeline#2** (this step) still says "a category for every page": a question for the meeting.
+
+## Status — 11-30: paradata file names (v2.0.1-beta)
+
+- `atrium_paradata.py`: byte-identical to the hub's canonical module with `ParadataLogger.file_stem`; two runs in one
+  second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
+- `docs/reference/paradata.md` and `docs/reference/outputs.md` name the pattern.
 
 ## Depends on
 
