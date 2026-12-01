@@ -103,7 +103,7 @@ score. The command line writes CSV tables and a paradata log; the service answer
 In the AMČR pipeline, page-classification classifies the pages that go to the ATR, AIS CR's text-recognition
 service, beside the ATR, and the pages that show pictures: the pages forced to the ATR and the pages with `figure`
 blocks (pictures, charts, drawings) in the docproc, of a PDF or of an office document, or every page of a scanned
-image (atrium-project#84 decision 4). For an office document it reads digital-convert's rendered PDF, whose pages
+image. For an office document it reads digital-convert's rendered PDF, whose pages
 the docproc numbers, and names it in its paradata as that distribution, not stored (`distribution`). The pipeline
 selects the pages (the hub's `atrium_page_selection`) and passes them as `pages` with the rule
 (`page_selection=forced+figures`); the paradata record both, so a page without a category reads as not selected.
@@ -134,9 +134,9 @@ tool's [workflow page](https://ufal.github.io/atrium-project/workflows/page-clas
 - **One service request is limited in size.** It classifies at most `MAX_PDF_PAGES` pages (50 by default; a deployment
   can change it) and takes at most 10 MB (`MAX_UPLOAD_MB`). Send a longer PDF in parts with `pages`. The command line
   has no such limit ([Limits](service/README.md#limits)).
-- **The service's ensemble needs all five models.** With `version=all`, a model that fails to load or to answer
-  fails the request (500, naming it) instead of averaging the others ([Errors](service/README.md#errors)). The
-  command line's `--best` still leaves a failing model out, with a warning.
+- **The ensemble needs all five models.** With `version=all`, a model that fails to load or to answer fails the
+  request (500, naming it) instead of averaging the others ([Errors](service/README.md#errors)); the command line's
+  `--best` fails the run the same way (exit 1, its paradata `failed`).
 - **The service classifies nothing while it loads its models.** The first start downloads about 2.44 GB. Until the
   models are loaded, `/health` answers 200 while `/ready` and the two `/predict_*` endpoints answer 503, so wait for
   `/ready` to return 200 ([Start](service/README.md#start)).

@@ -1270,3 +1270,9 @@ Documentation only; no code, test or configuration change.
   new floor only because the torch-backed modules are not run here; the test lane, which installs them, measured
   73.05 %. The DM tests 128 passed; ruff clean; `tools/docs_check.py` OK.
 * **Not pushed;** no release. Per-PR archives with their descriptions delivered.
+
+## 2026-12-01 — #83 (`v2-beta-fix`): the README's ensemble
+
+* `README.md`: `--best` fails the run like the service fails the request when a model fails (it said the model was
+  left out with a warning); the tracker shorthand in the pipeline paragraph is gone.
+* **Not pushed.**
