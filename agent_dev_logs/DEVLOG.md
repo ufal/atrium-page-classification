@@ -1276,3 +1276,15 @@ Documentation only; no code, test or configuration change.
 * `README.md`: `--best` fails the run like the service fails the request when a model fails (it said the model was
   left out with a warning); the tracker shorthand in the pipeline paragraph is gone.
 * **Not pushed.**
+
+## 2026-12-01 (A2) — #83: v2.0.1-beta
+
+* Built on `bbf32a3`, the re-pin commit that points the hub's reusables at `v1` = `8d0742d`
+  (atrium-project#98).
+* `CITATION.cff` 2.0.1-beta, `date-released` 2026-12-02 (the planned tag day); `setup/para_config.txt` `v2.0.1-beta`;
+  `service/openapi.json` re-exported (`info.version` only).
+* `CONTRIBUTING.md`: the Unreleased row is now v2.0.1-beta, with this PR's changes added.
+* **Checks:** the suite (`-m "not slow" --cov`) here without torch: 928 passed, 18 skipped; coverage 68.82 %, under
+  the floor only because the torch tests skip (CI on `bbf32a3`, with torch: 1060 passed, 73.05 %); `check_version.py
+  --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
+* **Not pushed.**
