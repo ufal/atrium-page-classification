@@ -10,7 +10,7 @@ Every command-line run writes a paradata log that records its provenance, config
 written by the `ParadataLogger` of [atrium_paradata.py](../../atrium_paradata.py), a module shared by all ATRIUM
 tools, and driven by this repository's [para_config.txt](../../setup/para_config.txt).
 
-* **One file per run,** named `YYMMDD-HHmmss_page-classification.json`, written at the end of the run into
+* **One file per run,** named `YYMMDD-HHmmss-<8 hex>_page-classification.json`, written at the end of the run into
   `paradata/` under the run's output folder (`[OUTPUT] FOLDER_RESULTS`, so `./result/paradata` by default and
   `./data/output/paradata` under Docker Compose), so that the paradata travels with the data it describes. The
   logs of the two sample runs over `small_data_samples/` (one model, and the `--best` ensemble) are committed in
