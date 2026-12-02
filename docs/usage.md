@@ -399,8 +399,9 @@ without one, page-classification starts the record. `--strict-document-json` tur
 errors. What the tool writes into the record: [reference/outputs.md](reference/outputs.md#the-document-record).
 
 - **A born-digital record names its pages by their PDF page labels** (`i`, `ii`, `1`, …) and keeps the position in
-  `pages[].page_index`. The pages of a PDF are written under those labels, as `/predict_document` writes them; a page
-  whose position is another page's label is left out of the record (it stays in the table).
+  `pages[].page_index`. The pages of a PDF are written under those labels, as `/predict_document` writes them. A page
+  with no label of its own whose position is another page's label leaves its document without a record: the run
+  logs why, exits 1 and its paradata say `failed`, as the service refuses it (422). The table keeps the page.
 - `-f` with `--document-json-out-dir` writes `<doc_id>.document.json` into that directory (taking the baseline from
   `--document-json-dir`, as a folder run does); `-d` with `--document-json-out` is refused, as one path cannot hold a
   folder's records.
@@ -547,7 +548,7 @@ table's three decimals) and the record were the same in every case but the trunc
 | Ownership and schema problems    | warnings; `--strict-document-json` makes them errors                                                                                 | warnings                                               | differs: strictness is for a pipeline step                                                                                                                         |
 | A truncated scan                 | classification: an unreadable page; training and evaluation decode it, its missing part grey                                         | 422, the upload is not a readable image                | the same when classifying (atrium-project#84); the training collections keep their old scans                                                                       |
 | A very large image               | up to 4.22 G pixels (`tolerate_scan_quirks`)                                                                                         | `MAX_IMAGE_PIXELS`, 413                                | differs: the service bounds a request                                                                                                                              |
-| A page no reader opens           | logged as skipped; its document gets no record and the run exits 1; `-f` stops with an error                                         | the request fails (422 for the upload, 500 for a page) | the same: a document with a page that cannot be read is not a result (D13)                                                                                         |
+| A page no reader opens           | logged as skipped; its document gets no record and the run exits 1, its paradata `failed`; `-f` stops with an error                  | the request fails (422 for the upload, 500 for a page) | the same: a document with a page that cannot be read is not a result (D13)                                                                                         |
 | How much per run                 | a file, a folder or a tree; training and evaluation                                                                                  | one file per request, `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` | differs: the service is stateless                                                                                                                                  |
 | Paradata                         | a file in `<results>/paradata/`                                                                                                      | the answer's `paradata`, a `CreateAction`              | the same `parameters` (`revisions`, `pages`, `page_selection`) and the settings `revision`, `top_n`; a file on the command line, the answer's field on the service |
 

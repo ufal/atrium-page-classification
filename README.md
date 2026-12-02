@@ -32,7 +32,8 @@ run's paradata, what it read and wrote, come with every answer.
 
 **What you need:** Python 3.11 and a checkout of this repository, or Docker. Network access to `huggingface.co`, once,
 to download the models (about 0.3 GB for one revision, 2.44 GB for the five of the ensemble); the tool calls no other
-host. A GPU is optional: a CPU works, more slowly.
+host. Once they are in a models folder, a run without `--hf` reads only that folder, offline, so a machine without
+access can use a folder copied from one that has it. A GPU is optional: a CPU works, more slowly.
 
 Classify a sample page of this repository with one model, `v4.4`. The run writes into the folder it runs in, so start
 it from a scratch folder:
