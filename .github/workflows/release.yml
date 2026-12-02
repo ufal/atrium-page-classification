@@ -112,6 +112,9 @@ jobs:
       # tag; the PC_REVISION it once shared with this key no longer exists.)
       hf-cache-key: v4.3
       build-targets: '["base", "api"]'
+      # The test job fails when more than 3 tests skip: the pull-request run's count on 2026-12-01
+      # (the reasons are in its summary). Lower it when a skip goes; never raise it to pass a run.
+      max-skips: 3
       # issue #55: `api` is a new Dockerfile stage. Before it existed, this repo's
       # FastAPI service was reachable only via a docker-compose entrypoint override on
       # the batch image, so no runnable API image was published and there was nothing

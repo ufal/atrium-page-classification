@@ -1288,3 +1288,22 @@ Documentation only; no code, test or configuration change.
   the floor only because the torch tests skip (CI on `bbf32a3`, with torch: 1060 passed, 73.05 %); `check_version.py
   --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
 * **Not pushed.**
+
+## 2026-12-02 — v2.0.1-beta, round 5: label conflicts refused, failed runs say failed
+
+* **The 2.1.0 work folded into v2.0.1-beta** (decided 12-01): the D13 sweep's page-classification findings (26, 30).
+  Implemented by a delegated agent, reviewed here.
+* **26:** `service/document_json.record_page_keys` raises `PageLabelConflict` when a page's number is another page's
+  label; `/predict_document` answers 422 `page_label_conflict` (after classifying, since a PDF's page count is known
+  only then); `run.py` writes no record for that document and exits 1. Only with a record asked for.
+* **30:** `run.py` calls `fail()` before `finalize()` on every non-zero exit: failed documents, `--pages` past the
+  last page (exit 2) and an uncaught error.
+* **Docs (here):** the README says what runs without access to Hugging Face. **CI:** `max-skips: 3`; `security.yml`
+  lost its duplicate `push: tags` trigger.
+* **Open:** with the opt-in `--chunk` mode, a document whose pages straddle chunks keeps the record an earlier chunk
+  wrote when a later chunk finds an unreadable page.
+* **Checks:** here without torch, 932 passed, 18 skipped, coverage 68.94 % (under the floor only because the torch
+  tests skip; CI installs torch); ruff clean; `service/openapi.json` re-exported (one description).
+* **Not pushed.**
+
+* `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).

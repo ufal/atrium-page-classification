@@ -51,6 +51,7 @@ try:
     from .document_json import (
         ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
+        PageLabelConflict,
         baseline_media_type,
         baseline_page_labels,
         build_document_record,
@@ -65,6 +66,7 @@ except ImportError:
     from document_json import (
         ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
+        PageLabelConflict,
         baseline_media_type,
         baseline_page_labels,
         build_document_record,
@@ -570,7 +572,9 @@ class DocumentResponse(BaseModel):
         description=(
             "Only with a `document_json` baseline or `document_json_out=true`: the record with "
             "page-classification's `page_categories` block and `pages[]` fields updated for every classified "
-            "page, keyed by the baseline's own page labels where its rows carry `page_index`."
+            "page, keyed by the baseline's own page labels where its rows carry `page_index`, else by the page's "
+            "position. A page with no label of its own whose position is another page's label is refused "
+            "(422, `cause: page_label_conflict`)."
         ),
     )
     document_json_schema_error: Optional[str] = Field(
@@ -958,9 +962,18 @@ async def predict_document(
         # just the canonical doc_id. A baseline that already names its pages (a born-digital record:
         # PDF page labels, with the position in `page_index`) gets each category under its own
         # label, never under a position that may be another page's label
-        # (atrium-digital-convert#2).
+        # (atrium-digital-convert#2). A page whose position IS another page's label, with no label of
+        # its own, is refused: its category would land on that page, or the record would lack it (D13).
         labels = baseline_page_labels(baseline_bytes)
-        keys = record_page_keys([r["page_index"] for r in page_results], labels)
+        try:
+            keys = record_page_keys([r["page_index"] for r in page_results], labels)
+        except PageLabelConflict as exc:
+            raise AtriumHTTPError(
+                422,
+                f"document_json: {exc}. Send a record with a labelled row (`page_index` and `page`) for every "
+                "page classified.",
+                cause="page_label_conflict",
+            ) from exc
         for result in page_results:
             if result["page_index"] in labels:
                 result["page"] = labels[result["page_index"]]
@@ -968,11 +981,7 @@ async def predict_document(
             document_json_out or document_json is not None,
             baseline_bytes,
             doc_id_for_document(file.filename),
-            [
-                (keys[r["page_index"]], r["predictions"], r["page_index"])
-                for r in page_results
-                if keys[r["page_index"]] is not None
-            ],
+            [(keys[r["page_index"]], r["predictions"], r["page_index"]) for r in page_results],
             run,
         )
 

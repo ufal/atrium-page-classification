@@ -126,20 +126,21 @@ def baseline_labels(baseline_path) -> Dict[int, str]:
     return baseline_page_labels(Path(baseline_path).read_bytes())
 
 
-def pdf_page_keys(numbers: Sequence[int], baseline_path=None) -> Dict[int, Optional[str]]:
+def pdf_page_keys(numbers: Sequence[int], baseline_path=None) -> Dict[int, str]:
     """The record key of each rendered page: the baseline's label for its `page_index`, else
-    `str(n)`, or None when `str(n)` is another page's label (`record_page_keys`)."""
+    `str(n)`. Raises `PageLabelConflict` when `str(n)` is another page's label (`record_page_keys`):
+    `run.py` then writes no record for the document and exits 1, as `/predict_document` answers 422."""
     from service.document_json import record_page_keys
 
     return record_page_keys(list(numbers), baseline_labels(baseline_path))
 
 
-def remap_pages(rdf, doc_id: str, keys: Dict[int, Optional[str]]):
+def remap_pages(rdf, doc_id: str, keys: Dict[int, str]):
     """The rows of `rdf` (FILE/PAGE/...) with the rendered PDF's pages under their record keys,
     and their physical page in `PAGE_INDEX`.
 
-    Rows of other documents pass through. A page whose key is None is left out of what is
-    written to the record (it stays in the CSV), as `/predict_document` leaves it out.
+    Rows of other documents pass through. A row of the document whose page was not rendered from
+    the PDF has no key and is left out of what is written to the record (it stays in the CSV).
     """
     if not keys:
         return rdf

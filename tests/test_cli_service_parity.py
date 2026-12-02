@@ -360,6 +360,9 @@ def test_pages_past_the_end_are_refused_alike(cli, client, tmp_path):
     with pytest.raises(SystemExit) as caught:
         cli(["-f", str(pdf), "--no-hf", "-tn", "1", "--pages", "4"])
     assert caught.value.code == 2
+    # Exit 2, and the paradata say so (they said `completed`).
+    run = _cli_paradata(tmp_path)
+    assert run["action_status"] == "failed" and run["error"].startswith("--pages: page 4 was asked for")
     response = client.post(
         "/predict_document",
         data={"version": "v4.4", "topn": 1, "pages": "4"},
@@ -650,7 +653,10 @@ def test_an_unreadable_page_fails_its_document_on_both_sides(cli, client, tmp_pa
     argv = ["-rev", "v4.4", "-d", str(folder), "--no-hf", "-tn", "1", "--document-json-out-dir", str(records)]
     assert cli(argv) == 1
     assert sorted(p.name for p in records.glob("*.document.json")) == ["CTX07.document.json"]
-    skipped = {Path(e["file"]).name: e["reason"] for e in _cli_paradata(tmp_path)["skipped_files_detail"]}
+    run = _cli_paradata(tmp_path)
+    # Exit 1, and the paradata say so before they are written (they said `completed`).
+    assert run["action_status"] == "failed" and "CTX06" in run["error"]
+    skipped = {Path(e["file"]).name: e["reason"] for e in run["skipped_files_detail"]}
     assert skipped["CTX06-2.png"] == "unreadable image"
     assert skipped["CTX06.document.json"] == "a page image could not be read: no record"
     response = client.post(
@@ -659,3 +665,61 @@ def test_an_unreadable_page_fails_its_document_on_both_sides(cli, client, tmp_pa
         files={"file": ("CTX06-2.png", (folder / "CTX06-2.png").read_bytes(), "image/png")},
     )
     assert response.status_code == 422
+
+
+def test_a_position_that_is_another_pages_label_is_refused_on_both_sides(cli, client, tmp_path):
+    """D13: the PDF's third page has no label in the record, and "3" is the second page's label, so
+    its category would land on that page, or the record would lack it. The service answers 422
+    `page_label_conflict`; the command line writes no record, says why and exits 1. Both used to
+    leave the page out of the record without a word."""
+    pdf = tmp_path / "CTX08.pdf"
+    pdf.write_bytes(_pdf())
+    baseline = _born_digital("CTX08", ["i", "3"])
+    seed = tmp_path / "seed.document.json"
+    seed.write_text(json.dumps(baseline), encoding="utf-8")
+    out = tmp_path / "out.document.json"
+    argv = ["-rev", "v4.4", "-f", str(pdf), "--no-hf", "-tn", "1", "--document-json", str(seed)]
+    assert cli([*argv, "--document-json-out", str(out)]) == 1
+    assert not out.exists()
+    run = _cli_paradata(tmp_path)
+    assert run["action_status"] == "failed" and "CTX08" in run["error"]
+    skipped = {e["file"]: e["reason"] for e in run["skipped_files_detail"]}
+    conflict = 'page 3 has no label in the record, and "3" is the label of page_index 2'
+    assert skipped["CTX08.document.json"] == f"{conflict}: no record"
+    assert len(_table(tmp_path)) == 3, "the table keeps every page"
+    response = client.post(
+        "/predict_document",
+        data={"version": "v4.4", "topn": 1},
+        files={
+            "file": ("CTX08.pdf", pdf.read_bytes(), "application/pdf"),
+            "document_json": ("seed.document.json", json.dumps(baseline).encode("utf-8"), "application/json"),
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["cause"] == "page_label_conflict" and conflict in response.json()["detail"]
+
+
+def test_the_conflict_does_not_matter_without_a_record(cli, tmp_path):
+    """No record asked for: the pages are classified into the table as ever, exit 0."""
+    pdf = tmp_path / "CTX09.pdf"
+    pdf.write_bytes(_pdf())
+    seed = tmp_path / "seed.document.json"
+    seed.write_text(json.dumps(_born_digital("CTX09", ["i", "3"])), encoding="utf-8")
+    assert cli(["-rev", "v4.4", "-f", str(pdf), "--no-hf", "-tn", "1", "--document-json", str(seed)]) == 0
+    assert _cli_paradata(tmp_path)["action_status"] == "completed"
+
+
+def test_a_run_that_stops_on_an_error_says_failed(cli, tmp_path, monkeypatch):
+    """`fail()` before `finalize()` whenever the run exits non-zero (D13): a traceback too."""
+
+    def broken(self, dataloader, top_n, raw=False):
+        raise RuntimeError("the model ran out of memory")
+
+    monkeypatch.setattr(_FakeClassifier, "infer_dataloader", broken)
+    folder = tmp_path / "in"
+    folder.mkdir()
+    _image("DRAW").save(folder / "CTX10-1.png")
+    with pytest.raises(RuntimeError, match="out of memory"):
+        cli(["-rev", "v4.4", "-d", str(folder), "--no-hf", "-tn", "1"])
+    run = _cli_paradata(tmp_path)
+    assert run["action_status"] == "failed" and run["error"] == "the model ran out of memory"

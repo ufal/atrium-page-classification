@@ -1,8 +1,8 @@
 name: Security Scan
 
 on:
-  push:
-    tags: [ "v*" ]
+  # No tag or release trigger: release.yml checks a version tag's version and scans its images before
+  # publishing, and a release created with GITHUB_TOKEN starts no workflow.
   pull_request:
     branches: [ "test", "clip", "vit", "master" ]
   schedule:

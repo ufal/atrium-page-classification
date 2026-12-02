@@ -1436,7 +1436,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only with a `document_json` baseline or `document_json_out=true`: the record with page-classification's `page_categories` block and `pages[]` fields updated for every classified page, keyed by the baseline's own page labels where its rows carry `page_index`."
+            "description": "Only with a `document_json` baseline or `document_json_out=true`: the record with page-classification's `page_categories` block and `pages[]` fields updated for every classified page, keyed by the baseline's own page labels where its rows carry `page_index`, else by the page's position. A page with no label of its own whose position is another page's label is refused (422, `cause: page_label_conflict`)."
           },
           "document_json_schema_error": {
             "anyOf": [

@@ -783,6 +783,7 @@ class TestLimits:
 # page in `pages[].page_index`, the key of every page row (record schema 2.0, H2).
 
 from service.document_json import (  # noqa: E402
+    PageLabelConflict,
     baseline_page_labels,
     expand_page_selection,
     parse_page_selection,
@@ -862,12 +863,16 @@ class TestRecordPageKeys:
         assert baseline_page_labels(b"") == {}
         assert baseline_page_labels(b"\xff not json") == {}
 
-    def test_positions_become_labels_and_a_colliding_position_is_left_out(self):
+    def test_positions_become_labels_and_a_colliding_position_is_refused(self):
         labels = {1: "i", 2: "ii", 3: "1", 5: "3"}
         assert record_page_keys([1, 2, 3, 4, 5], labels) == {1: "i", 2: "ii", 3: "1", 4: "4", 5: "3"}
-        # page 6 has no row, and "3" is page 5's label — it must not be written onto that row
-        assert record_page_keys([6, 3], {3: "6"}) == {6: None, 3: "6"}
         assert record_page_keys([1, 2], {}) == {1: "1", 2: "2"}
+        # page 6 has no row, and "6" is page 3's label: under it, page 6's category would land on
+        # page 3; left out, the record would lack a page that was classified (D13). It was None.
+        with pytest.raises(
+            PageLabelConflict, match='^page 6 has no label in the record, and "6" is the label of page_index 3$'
+        ):
+            record_page_keys([6, 3], {3: "6"})
 
 
 class TestPredictDocumentPagesAndLabels:
@@ -928,6 +933,20 @@ class TestPredictDocumentPagesAndLabels:
         record = body["document_json"]
         assert record["page_categories"] == {"1": "TEXT"}
         assert [p.get("category") for p in record["pages"]] == [None, None, "TEXT"]
+
+    def test_a_position_that_is_another_pages_label_is_refused(self, client, fake_pdfium):
+        """The third page has no row, and "3" is the second page's label: 422 `page_label_conflict`.
+        It used to be a 200 whose record left the page out without a word (D13)."""
+        baseline = _born_digital_baseline()
+        baseline["pages"] = [baseline["pages"][0], dict(baseline["pages"][1], page="3")]
+        response = self._post(client, {"document_json_out": "true"}, baseline=baseline)
+        assert response.status_code == 422, response.text
+        body = response.json()
+        assert body["cause"] == "page_label_conflict" and body["reason"] is None
+        assert body["detail"].startswith(
+            'document_json: page 3 has no label in the record, and "3" is the label of page_index 2.'
+        )
+        assert "document_json" not in body and "pages" not in body
 
     def test_a_record_labelled_by_position_keeps_its_keys(self, client, fake_pdfium):
         """A record whose labels are the positions ("1".."N"): the labels come back as they are,

@@ -185,8 +185,9 @@ The response then carries the updated record under `document_json`:
   its page as the record does: `page_index`, and `page` (the label) when the baseline has one. When the baseline's
   page rows carry `page_index`, each category is written under the row with that `page_index`. Such a baseline is the
   record ocr-postprocess builds, whose page rows carry the page's label (`i`, `ii`, `1`, …) in `page`. A record
-  keyed "1".."N" without `page_index`, an older one, is keyed by position. A position with no row whose number is another row's label is left out of the record, never written onto
-  the wrong row; its prediction is still in the response;
+  keyed "1".."N" without `page_index`, an older one, is keyed by position. A page with no label of its own whose
+  position is another page's label is refused with `422` (`cause: page_label_conflict`): its category would land on
+  that page, or the record would lack it;
 * a record page-classification builds that does not validate against `atrium_document.schema.json` is never
   returned: the request fails with `500` instead. A **baseline** that does not validate is still accepted (unknown
   content passes through). The response then also carries `document_json_schema_error` naming the problem, so an
@@ -205,6 +206,7 @@ for request-validation problems.
 | 415  | `unsupported_media_type` | the file is not an image (`/predict_image`, `accepted: ["image/*"]`) or not a PDF (`/predict_document`, `accepted: ["application/pdf"]`)               | send an image to `/predict_image`, a PDF to `/predict_document`                      |
 | 422  | `invalid_record`         | the `document_json` baseline cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major), or its `pages` is not a list of objects | send the record the previous stage wrote; update this service if the record is newer |
 | 422  | `null`                   | request validation (e.g. `topn` outside 1–11), an unknown `version`, or an image or PDF that cannot be read                                            | fix the field `errors` or `detail` names; repair or re-export an unreadable file     |
+| 422  | `null`                   | `cause: page_label_conflict`: a page has no label in the `document_json` record, and its position is another page's label (`/predict_document`)        | send a record with a labelled row for every page classified                          |
 | 500  | `null`                   | processing failure (a page the model could not classify, or an ensemble member that failed, included), or a record rejected by its own schema          | report it with `detail`; check the log for a model that failed to load               |
 | 503  | `null`                   | the models are still loading, or the replica is shutting down                                                                                          | wait for `/ready` 200, or retry on another replica                                   |
 
