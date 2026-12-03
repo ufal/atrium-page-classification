@@ -1181,6 +1181,10 @@ def main(argv=None):
                     date_stamp = time.strftime("%Y%m%d")
                     top_out_path = f"{output_dir}/tables/{date_stamp}_{revision_model_name_local}_TOP-{top_N}.csv"
                     raw_out_path = f"{output_dir}/tables/{date_stamp}_{revision_model_name_local}_RAW.csv"
+                    # The records are written once, after the last chunk, from every chunk's rows
+                    # (D13, atrium-project#84): a document whose pages straddle chunks used to keep the
+                    # record an earlier chunk wrote when a later chunk found an unreadable page.
+                    record_rows = []
 
                     for chunk_idx, start in enumerate(range(0, total, chunk_size), start=1):
                         end = min(start + chunk_size, total)
@@ -1205,8 +1209,7 @@ def main(argv=None):
 
                         write_header = not os.path.exists(top_out_path)
                         rdf_chunk.to_csv(top_out_path, sep=",", index=False, mode="a", header=write_header)
-
-                        _write_records(rdf_chunk, top_out_path)
+                        record_rows.append(rdf_chunk)
 
                         if write_header:
                             print(f"Created and wrote TOP-{top_N} daily file: {top_out_path} (chunk {chunk_idx})")
@@ -1223,6 +1226,10 @@ def main(argv=None):
                                 print(f"Created and wrote RAW daily file: {raw_out_path} (chunk {chunk_idx})")
                             else:
                                 print(f"Appended RAW chunk {chunk_idx} to {raw_out_path}")
+
+                    if record_rows:
+                        all_rows = pd.concat(record_rows, ignore_index=True)
+                        _write_records(all_rows.sort_values(["FILE", "PAGE"], ascending=[True, True]), top_out_path)
 
                     print(f"Processing complete. Daily files are in {output_dir}/tables/:")
                     print(f" - TOP file: {top_out_path}")

@@ -667,6 +667,52 @@ def test_an_unreadable_page_fails_its_document_on_both_sides(cli, client, tmp_pa
     assert response.status_code == 422
 
 
+def test_a_document_straddling_chunks_is_written_whole_or_not_at_all(cli, tmp_path, monkeypatch):
+    """D13 (atrium-project#84), `--chunk`: the records are written after the last chunk. A document whose
+    pages straddle chunks used to keep the record an earlier chunk wrote when a later chunk found an
+    unreadable page; the run exited 1 over a partial record."""
+    import configparser
+
+    real_getint = configparser.ConfigParser.getint
+
+    def two_per_chunk(self, section, option, *args, **kwargs):
+        if (section, option) == ("INPUT", "chunk_size"):
+            return 2
+        return real_getint(self, section, option, *args, **kwargs)
+
+    monkeypatch.setattr(configparser.ConfigParser, "getint", two_per_chunk)
+    folder = tmp_path / "in"
+    folder.mkdir()
+    # Sorted, in chunks of two: [CTX08-1, CTX08-2], [CTX08-3, CTX09-1], [CTX09-2, CTX09-3].
+    _image("DRAW").save(folder / "CTX08-1.png")
+    _image("TEXT").save(folder / "CTX08-2.png")
+    (folder / "CTX08-3.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    for n, label in ((1, "TEXT"), (2, "DRAW"), (3, "TEXT")):
+        _image(label).save(folder / f"CTX09-{n}.png")
+    records = tmp_path / "records"
+    argv = [
+        "-rev",
+        "v4.4",
+        "-d",
+        str(folder),
+        "--chunk",
+        "--no-hf",
+        "-tn",
+        "1",
+        "--document-json-out-dir",
+        str(records),
+    ]
+    assert cli(argv) == 1
+    assert sorted(p.name for p in records.glob("*.document.json")) == ["CTX09.document.json"]
+    record = json.loads((records / "CTX09.document.json").read_text(encoding="utf-8"))
+    assert sorted(record["page_categories"]) == ["1", "2", "3"]
+    run = _cli_paradata(tmp_path)
+    assert run["action_status"] == "failed" and "CTX08" in run["error"]
+    skipped = [Path(e["file"]).name for e in run["skipped_files_detail"]]
+    assert skipped.count("CTX08.document.json") == 1, "the record's skip is logged once, not per chunk"
+    assert not any("CTX08.document.json" in str(o) for o in run.get("outputs", []))
+
+
 def test_a_position_that_is_another_pages_label_is_refused_on_both_sides(cli, client, tmp_path):
     """D13: the PDF's third page has no label in the record, and "3" is the second page's label, so
     its category would land on that page, or the record would lack it. The service answers 422

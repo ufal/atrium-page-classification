@@ -301,7 +301,8 @@ python3 run.py -d /data/scans -ff png,jpg,pdf              # images of three kin
   classified.
 - Progress is printed every 50 batches, as `<i>-th batch  Processed <n> images in <t> min`, where `n` grows by the
   batch size (`[SETUP] batch`) with each batch. The output table is saved in `result/tables` only after every image
-  is processed (with `--chunk`, chunk by chunk).
+  is processed (with `--chunk`, chunk by chunk). The records (`--document-json-out-dir`) are written once, after the
+  last chunk: a document whose pages straddle chunks gets a whole record or, with an unreadable page, none.
 - `--parallel` changes only how the models are scheduled on the GPU. Its output files are identical to those of a
   plain `--best` run, so the two can be diffed byte for byte ([how-it-works.md](how-it-works.md#the-memory-aware---best-engine)).
 - `--best` honours `-tn`: the averaged table keeps `top_N` ranked classes per page, while the per-model vote columns

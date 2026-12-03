@@ -1307,3 +1307,16 @@ Documentation only; no code, test or configuration change.
 * **Not pushed.**
 
 * `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).
+
+## 2026-12-03 — atrium-project#84: `--chunk` writes records whole (`v2-beta-d13`)
+
+* **The open item of round 5:** `run.py`'s chunk loop called `_write_records` per chunk, so a straddling document's
+  record from an earlier chunk survived a later chunk's unreadable page (exit 1, `failed`, a partial record named as an
+  output). The loop now collects each chunk's rows (`record_rows`) and writes the records once after the last chunk,
+  as the non-chunk path does. The day's CSV is still appended chunk by chunk.
+* **Also fixed by it:** the "no record" skip was logged once per later chunk; `-f big.pdf --chunk` rewrote the record
+  from the baseline on each chunk, keeping only the last chunk's categories.
+* **Test:** `test_a_document_straddling_chunks_is_written_whole_or_not_at_all` (`chunk_size` patched to 2); it fails on
+  v2.0.1-beta.
+* **Docs:** `docs/usage.md`, `docs/reference/cli.md`; the CONTRIBUTING row for the next release.
+* **Not pushed.**
