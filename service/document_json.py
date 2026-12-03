@@ -27,7 +27,8 @@ decision 4 has it; `atrium_page_selection` selects them):
 * `baseline_page_labels()` / `record_page_keys()` — the record's page rows are keyed by the
   physical page (`pages[].page_index`, record schema 2.0) and carry the printed label in
   `pages[].page` (`i`, `ii`, `1`, …). The rows are written by `page_index`; `page_categories`
-  is keyed by the label, so a page whose label would be another page's is left out of it.
+  is keyed by the label, so a page whose key would be another page's label is refused
+  (`PageLabelConflict`).
 * `baseline_media_type()` / `input_distribution()` — which AMČR distribution the uploaded PDF is
   (atrium-project#84 decision 5): the original, or an office document's rendered PDF, the pages
   digital-convert's docproc numbers. Named in the call's paradata `object`.
@@ -202,24 +203,36 @@ def baseline_page_labels(baseline_bytes: Optional[bytes]) -> Dict[int, str]:
     return labels
 
 
-def record_page_keys(page_numbers: Sequence[int], labels: Mapping[int, str]) -> Dict[int, Optional[str]]:
+class PageLabelConflict(ValueError):
+    """A classified page has no label in the baseline, and its number is another page's label."""
+
+
+def record_page_keys(page_numbers: Sequence[int], labels: Mapping[int, str]) -> Dict[int, str]:
     """The record key each classified physical page is written under.
 
     * the baseline's label when its row carries this `page_index`;
-    * else `str(n)`, as before — unless that string is ANOTHER page's label in the baseline
-      (page "3" of a record whose third page is labelled "1" and whose fifth is "3"): then
-      None, and the page is left out of the record rather than written onto the wrong row.
-      Its prediction is still in the response.
+    * else `str(n)`, as before.
+
+    Raises `PageLabelConflict` when `str(n)` is ANOTHER page's label in the baseline (page 6 of a
+    record whose third page is labelled "6"): written under it, the category would land on that
+    page, and left out, the record would lack a page that was classified (D13). The service
+    answers 422 and the command line writes no record.
     """
-    taken = set(labels.values())
-    keys: Dict[int, Optional[str]] = {}
+    owners: Dict[str, int] = {}
+    for index, label in sorted(labels.items()):
+        owners.setdefault(label, index)
+    keys: Dict[int, str] = {}
+    conflicts: List[str] = []
     for n in page_numbers:
         if n in labels:
             keys[n] = labels[n]
-        elif str(n) in taken:
-            keys[n] = None
+        elif str(n) in owners:
+            owner = owners[str(n)]
+            conflicts.append(f'page {n} has no label in the record, and "{n}" is the label of page_index {owner}')
         else:
             keys[n] = str(n)
+    if conflicts:
+        raise PageLabelConflict("; ".join(conflicts))
     return keys
 
 

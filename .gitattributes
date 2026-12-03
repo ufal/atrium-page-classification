@@ -1,0 +1,3 @@
+# GitHub's "Source code" archives of a tag (and `git archive`) leave out the development logs: they are
+# working notes with issue exports, not part of the released tool (atrium-project#16).
+/agent_dev_logs export-ignore

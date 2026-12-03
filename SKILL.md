@@ -97,7 +97,9 @@ python3 scripts/atrium_classify.py report.pdf --pages 2,5-6 --page-selection for
 
 The rule and its statement are recorded in the call's paradata, so a page without a category reads as not
 selected. Every other tool's block passes through unchanged. An invalid record is still accepted (rule 6), but the
-response then also carries `document_json_schema_error`; the client prints it as a warning.
+response then also carries `document_json_schema_error`; the client prints it as a warning. A page with no label in
+the record whose position is another page's label is refused (422, `cause: page_label_conflict`), since its category
+would land on that page: send a record with a labelled row for every page classified.
 
 ## Agent Guidelines 🤖
 

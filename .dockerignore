@@ -19,6 +19,15 @@ small_data_samples/
 # the ENTRYPOINTs reach reads them), and the test suite, which runs on the CI runner.
 supplementary/
 tests/
+# The decision models (atrium-project#83, parked during the pilot): the rule client, its question
+# sets, the command line that asks them (decide_pages.py) and the defect generator of their
+# evaluation (data_scripts/degrade_pages.py), all run from a checkout, never from an image. The dev
+# logs are documentation.
+decision_client.py
+decide_pages.py
+decisions/
+data_scripts/degrade_pages.py
+agent_dev_logs/
 result/
 model/
 model_output/
