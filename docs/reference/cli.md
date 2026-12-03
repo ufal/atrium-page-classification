@@ -27,7 +27,7 @@ On this page:
 | `-ff`, `--file_format` | `png` (`[SETUP] files_format`) | the extensions to collect from a directory, comma-separated, any case (`png,jpg,tif`); `pdf` adds the PDFs, rendered               |
 | `--pages`              | none (every page)              | PDF inputs only: the pages to classify, `1,3,5-7`, as `/predict_document`'s `pages`; a malformed value exits 2                     |
 | `--inner / --no-inner` | `True` (`[SETUP] inner`)       | recurse into nested folders                                                                                                        |
-| `--chunk / --no-chunk` | `False` (`[INPUT] chunking`)   | write predictions in chunks of `[INPUT] chunk_size` (100), appending to the output file as the run proceeds                        |
+| `--chunk / --no-chunk` | `False` (`[INPUT] chunking`)   | write predictions in chunks of `[INPUT] chunk_size` (100), appending to the output file; records are written after the last chunk  |
 | `-tn`, `--topn`        | `3` (`[SETUP] top_N`)          | how many categories to report, 1–11; another value exits 2                                                                         |
 | `--raw / --no-raw`     | `False` (`[SETUP] raw`)        | also write the scores of all eleven categories                                                                                     |
 
