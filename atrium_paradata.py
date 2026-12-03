@@ -442,12 +442,21 @@ class ParadataLogger:
         return self._run_uuid
 
     @property
+    def file_stem(self) -> str:
+        """``<run_id>-<first 8 hex digits of run_uuid>_<program>``: the name of the file ``finalize()``
+        writes, without ``.json``. ``run_id`` alone has a one-second resolution, so two runs of one
+        program started in the same second into one directory used to write one file, the later
+        overwriting the earlier (atrium-project#84). The ``_<program>.json`` ending stays, so a glob
+        such as ``*_nlp-enrich.json`` still finds the file."""
+        return f"{self._run_id}-{self._run_uuid.rsplit(':', 1)[-1][:8]}_{self.program}"
+
+    @property
     def paradata_ref(self) -> str:
         """The file ``finalize()`` writes, or, for a logger that writes none (``paradata_dir=None``),
         the ``run_uuid``."""
         if not self.paradata_dir:
             return self._run_uuid
-        return os.path.join(self.paradata_dir, f"{self._run_id}_{self.program}.json")
+        return os.path.join(self.paradata_dir, f"{self.file_stem}.json")
 
     @property
     def record(self) -> Optional[Dict[str, Any]]:
@@ -1028,7 +1037,7 @@ def _cli() -> None:
         )
         for name in args.component or []:
             logger.log_component(name)
-        state_path = os.path.join(args.paradata_dir, f".state_{logger._run_id}_{args.program}.json")
+        state_path = os.path.join(args.paradata_dir, f".state_{logger.file_stem}.json")
         with open(state_path, "w", encoding="utf-8") as fh:
             json.dump(logger._to_state_dict(), fh, ensure_ascii=False)
         print(state_path)

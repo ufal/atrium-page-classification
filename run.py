@@ -10,7 +10,7 @@ from atrium_document_adapter import write_document_record, write_document_record
 
 # from huggingface_hub import create_branch, delete_branch
 from atrium_page_selection import rule_statement
-from atrium_paradata import ParadataLogger, name_only
+from atrium_paradata import FAILED, ParadataLogger, name_only
 from model_registry import CATEGORIES as def_categ
 
 # [NEW] Import from central model registry
@@ -923,8 +923,11 @@ def main(argv=None):
     # take the batch path, as the pages of a directory do.
     import tempfile
 
+    from service.document_json import PageLabelConflict
+
     _render_root = tempfile.TemporaryDirectory(prefix="page_classification_pdf_")
     pdf_pages = {}  # doc_id -> physical page numbers rendered
+    unkeyed = {}  # doc_id -> why a page of its PDF has no record key of its own: no record, exit 1
 
     def _render(pdf_path):
         _read_inputs.append(pdf_path)
@@ -932,6 +935,7 @@ def main(argv=None):
             doc_id, rendered = render_pdf(pdf_path, Path(_render_root.name) / str(len(pdf_pages)), pages=args.pages)
         except ValueError as exc:
             # A selection past the last page: the service's 422 `pages: …`, here exit 2 (it was a traceback).
+            _paradata_logger.fail(f"--pages: {exc}.")
             parser.error(f"--pages: {exc}.")
         pdf_pages[doc_id] = [number for number, _ in rendered]
         _paradata_logger.log_component("pypdfium2")
@@ -967,19 +971,38 @@ def main(argv=None):
             if entry.get("reason") == "unreadable image"
         }
 
+    def _failed_documents():
+        """The documents that fail a classification run (exit 1, `action_status: failed`): a page image
+        could not be read, or a page has no record key of its own (`unkeyed`)."""
+        if args.train or args.eval:
+            return set()
+        return _unreadable_documents() | set(unkeyed)
+
     def _write_records(rdf, csv_ref):
         """The records of a batch: a rendered PDF's pages under the record's own page keys
         (a born-digital record's labels, as /predict_document writes them), then the adapter.
-        A document with an unreadable page gets no record."""
+        A document with an unreadable page, or with a page whose number is another page's label
+        and that has no label of its own, gets no record."""
         failed = _unreadable_documents()
         if failed and "FILE" in rdf.columns:
             for doc_id in sorted(failed):
                 _paradata_logger.log_skip(f"{doc_id}.document.json", "a page image could not be read: no record")
                 print(f"[record] {doc_id}: a page image could not be read; its record is not written.")
             rdf = rdf[~rdf["FILE"].astype(str).isin(failed)]
+        if not (args.document_json_out if single_pdf else args.document_json_out_dir):
+            return  # no record asked for
         rows = rdf
         for doc_id, numbers in pdf_pages.items():
-            rows = remap_pages(rows, doc_id, pdf_page_keys(numbers, _baseline_of(doc_id)))
+            try:
+                rows = remap_pages(rows, doc_id, pdf_page_keys(numbers, _baseline_of(doc_id)))
+            except PageLabelConflict as exc:
+                # As /predict_document's 422 `page_label_conflict` (D13): the category would land on
+                # another page, or the record would lack the page.
+                rows = rows[rows["FILE"].astype(str) != str(doc_id)]
+                if doc_id not in unkeyed:
+                    unkeyed[doc_id] = str(exc)
+                    _paradata_logger.log_skip(f"{doc_id}.document.json", f"{exc}: no record")
+                    print(f"[record] {doc_id}: {exc}; its record is not written.")
         if single_pdf:
             write_document_record(
                 rdf=rows,
@@ -1158,6 +1181,10 @@ def main(argv=None):
                     date_stamp = time.strftime("%Y%m%d")
                     top_out_path = f"{output_dir}/tables/{date_stamp}_{revision_model_name_local}_TOP-{top_N}.csv"
                     raw_out_path = f"{output_dir}/tables/{date_stamp}_{revision_model_name_local}_RAW.csv"
+                    # The records are written once, after the last chunk, from every chunk's rows
+                    # (D13, atrium-project#84): a document whose pages straddle chunks used to keep the
+                    # record an earlier chunk wrote when a later chunk found an unreadable page.
+                    record_rows = []
 
                     for chunk_idx, start in enumerate(range(0, total, chunk_size), start=1):
                         end = min(start + chunk_size, total)
@@ -1182,8 +1209,7 @@ def main(argv=None):
 
                         write_header = not os.path.exists(top_out_path)
                         rdf_chunk.to_csv(top_out_path, sep=",", index=False, mode="a", header=write_header)
-
-                        _write_records(rdf_chunk, top_out_path)
+                        record_rows.append(rdf_chunk)
 
                         if write_header:
                             print(f"Created and wrote TOP-{top_N} daily file: {top_out_path} (chunk {chunk_idx})")
@@ -1200,6 +1226,10 @@ def main(argv=None):
                                 print(f"Created and wrote RAW daily file: {raw_out_path} (chunk {chunk_idx})")
                             else:
                                 print(f"Appended RAW chunk {chunk_idx} to {raw_out_path}")
+
+                    if record_rows:
+                        all_rows = pd.concat(record_rows, ignore_index=True)
+                        _write_records(all_rows.sort_values(["FILE", "PAGE"], ascending=[True, True]), top_out_path)
 
                     print(f"Processing complete. Daily files are in {output_dir}/tables/:")
                     print(f" - TOP file: {top_out_path}")
@@ -1243,19 +1273,30 @@ def main(argv=None):
 
                         _write_records(avg_df, avg_csv_path)
 
+        # A document that failed (no record) fails the run: exit 1, and its paradata say `failed`
+        # before they are written (D13; they said `completed`).
+        failed = _failed_documents()
+        if failed:
+            _paradata_logger.fail(
+                f"{len(failed)} document(s) failed: {', '.join(sorted(failed))} (skipped_files_detail)"
+            )
     except EnsembleMemberError as exc:
         # As the service's request fails: nothing of an incomplete ensemble is a result (D13).
         print(f"[ERROR] {exc}", file=sys.stderr)
         _paradata_logger.fail(str(exc))
         return 1
+    except BaseException as exc:
+        # Any other way out is a failed run too (a traceback; exit 2 for --pages past the last page).
+        if _paradata_logger.action_status != FAILED:
+            _paradata_logger.fail(str(exc) or type(exc).__name__)
+        raise
     finally:
         _name_run_files(_paradata_logger, _read_inputs, output_dir, _run_started)
         # An evaluation counts the pages it scored, not the tables and plots it wrote.
         _paradata_logger.finalize(_total_inputs, _eval_processed if args.eval else None)
         _render_root.cleanup()
 
-    # A page image that could not be read fails its document (no record), and the run says so.
-    return 1 if not (args.train or args.eval) and _unreadable_documents() else 0
+    return 1 if failed else 0
 
 
 def _name_run_files(logger, inputs, output_dir, since: float) -> None:
