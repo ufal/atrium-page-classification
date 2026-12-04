@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM Page Classification API",
     "description": "API for classifying historical document page images.",
-    "version": "2.0.1-beta",
+    "version": "2.0.2-beta",
     "x-atrium-service": "atrium-page-classification"
   },
   "paths": {

@@ -51,7 +51,7 @@ published in the LINDAT record [1-6184](http://hdl.handle.net/20.500.12800/1-618
 | `20261022-*_5449_model_v?4_TOP-1_EVAL.csv`                                           | the 5,449-page set (below); kept for the by-group report, not as an accuracy                                                                                         |
 | `*_BEST_5_models_*.csv`, `*_v?4_TOP-3.csv`                                           | the `--best` ensemble and its five members on [small_data_samples](../small_data_samples), a demonstration of the output format: those pages are not evaluation data |
 | `*_model_v44_TOP-3.csv`                                                              | one model (`v4.4`) on the same pages, the same demonstration                                                                                                         |
-| `paradata/`                                                                          | the paradata 3.0 logs of those two demonstration runs; the logs of the 2026-10-22 runs are in git history up to `v1.14.2-beta`                                       |
+| `paradata/`                                                                          | the paradata 3.0 logs of those two demonstration runs, made with v2.0.0-beta; the logs of the 2026-10-22 runs are in git history up to `v1.14.2-beta`                |
 
 The 229 pages of `small_data_samples` were scored too (70–79 % top-1), and those tables were removed. The pages come
 from theses, slides, our own papers and web pages: they are outside the training data, and their folders were never
