@@ -1320,3 +1320,13 @@ Documentation only; no code, test or configuration change.
   v2.0.1-beta.
 * **Docs:** `docs/usage.md`, `docs/reference/cli.md`; the CONTRIBUTING row for the next release.
 * **Not pushed.**
+
+## 2026-12-04 — atrium-project#77, #83: docs
+
+* **Asked (the user, 12-03):** close what the audit of the open issues found (atrium-project#67 as the umbrella).
+* **Changed:** `service/README.md`: a model that cannot be loaded fails a `version=all` request (500), as the
+  service does (it said the model was left out); `docs/development.md` and `docs/reference/cli.md`:
+  `decide_pages.py` runs from a checkout, not from the images; the vendored `atrium_limits.py`; the CONTRIBUTING
+  `v2.0.2-beta` row.
+* **Tests:** 933 passed, 18 skipped.
+* **Not pushed.**
