@@ -97,9 +97,9 @@ What the record holds: [outputs.md](outputs.md#the-document-record).
 Parked during the AMČR pilot: not part of the pipeline or the service.
 
 An experiment, not part of the classifier. `decide_pages.py` sends page images to a decision model and writes its
-answers. The images carry the script, but the service never calls it, so it has no API counterpart. The model runs on a
-server that answers `POST /v1/systemone` (Clef, Clef-Flash or Strands Decider 2B), reached through
-[decision_client.py](../../decision_client.py), so this side needs no torch and no GPU. Only the page image is sent,
+answers. It runs from a checkout: the images leave it out (`.dockerignore`), and the service never calls it, so it
+has no API counterpart. The model runs on a server that answers `POST /v1/systemone` (Clef, Clef-Flash or Strands
+Decider 2B), reached through [decision_client.py](../../decision_client.py), so this side needs no torch and no GPU. Only the page image is sent,
 never its file name, label or text. Which archive pages may go to which server is still being settled
 ([atrium-project#83](https://github.com/ufal/atrium-project/issues/83)); the public `small_data_samples` may go
 anywhere. `python3 decide_pages.py -h` prints the flags.
