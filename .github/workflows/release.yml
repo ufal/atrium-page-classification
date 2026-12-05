@@ -103,7 +103,7 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     with:
       image-name: ufal/atrium-page-classification
-      apt-packages: build-essential g++ libgl1 libglib2.0-0
+      apt-packages: build-essential g++
       pre-install-torch: torch==2.7.1 torchvision==0.22.1
       requirements: setup/requirements.txt setup/requirements-test.txt service/requirements.txt
       hf-model-cache: true
@@ -192,7 +192,6 @@ jobs:
              model_registry.py \
              parallel_best.py \
              utils.py \
-             yolo_classifier.py \
              atrium-api-service/
 
           # Create zip while ignoring git artifacts and python cache
@@ -201,7 +200,7 @@ jobs:
       # Dependency-free closure check: walks every .py in the bundle, collects the
       # first-party modules it imports (i.e. names matching a *.py at repo root),
       # and asserts each one is present inside the bundle. Deliberately static —
-      # `import run` would pull in torch/ultralytics and need the full install.
+      # `import run` would pull in torch and need the full install.
       - name: Verify bundle is self-contained
         run: |
           python - <<'PY'

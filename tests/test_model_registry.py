@@ -21,7 +21,6 @@ import pytest
 from model_registry import (
     CATEGORIES,
     MODEL_STATIC,
-    REVISION_BEST_FOLDS,
     REVISION_BEST_MODELS,
     REVISION_TO_BASE_MODEL,
 )
@@ -131,11 +130,6 @@ def test_model_static_base_matches_registry():
     for revision, facts in MODEL_STATIC.items():
         assert revision in REVISION_TO_BASE_MODEL
         assert facts["base_model"] == REVISION_TO_BASE_MODEL[revision]
-
-
-def test_best_fold_revisions_are_registered():
-    for revision in REVISION_BEST_FOLDS:
-        assert revision in REVISION_TO_BASE_MODEL
 
 
 def test_categories_are_eleven_and_unique():

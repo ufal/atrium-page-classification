@@ -6,8 +6,8 @@ import sys
 
 # ── the 11 page categories ────────────────────────────────────────────────────
 # THE ORDER OF THIS LIST IS LOAD-BEARING. It is the label→index binding every
-# checkpoint was trained against: `utils.collect_images()` derives the same order by
-# alphabetically sorting the dataset's category sub-directories, and the fine-tuned
+# checkpoint was trained against: the training code (on the `research` branch) derives the same
+# order by alphabetically sorting the dataset's category sub-directories, and the fine-tuned
 # models store `LABEL_0`..`LABEL_10` against exactly these positions. Reordering the
 # list fails nothing loudly -- it silently relabels every prediction. So the literal
 # stays spelled out here, in training order, and is built from nothing.
@@ -93,8 +93,8 @@ else:
 
 # TWO NUMBERING NAMESPACES LIVE IN THIS DICT. Reading it as one is the mistake.
 #
-#  (a) SWEEP numbering -- one number per candidate base model, as recorded in
-#      model_accuracies_new.csv and matched by the GENERIC single-dot prefixes below:
+#  (a) SWEEP numbering -- one number per candidate base model, as recorded in the sweep's
+#      accuracy table (on the `research` branch) and matched by the GENERIC single-dot prefixes below:
 #          v4.  = tf_efficientnetv2_L (csv v4.3.5, 98.62)   v6.  = regnety_120  (v6.3.5)
 #          v7.  = regnety_160         (csv v7.3.1, 99.16)   v8.  = regnety_640  (v8.3.5)
 #          v9./v10./v11. = the dit family              v12. = tf_efficientnetv2_M (v12.3.1)
@@ -112,7 +112,7 @@ else:
 # published meaning wins, and it wins by EXACT-KEY-FIRST resolution, not by ordering
 # luck -- see _resolve in tests/test_model_registry.py and the ordering note below.
 #
-# So model_accuracies_new.csv is NOT stale and must not be "corrected" to match this
+# So the sweep's accuracy table is NOT stale and must not be "corrected" to match this
 # dict: it is a faithful record of namespace (a). The Hub model card records namespace
 # (b) and agrees with the exact keys here (regnety_160 = v4.3 = 99.17, "Best & Small").
 # Anyone reconciling the CSV against REVISION_BEST_MODELS is comparing two different
@@ -198,17 +198,6 @@ def resolve_base_model(revision: str) -> str | None:
             return base_model
     return None
 
-
-# Explicit per-model fold columns for retraining on the pre-computed cross-validation split
-# (issue #15). Single source of truth: revision -> column in the folds CSV. Rule:
-# splitN ↔ foldN column ↔ seed = 420 + (N−1).
-REVISION_BEST_FOLDS = {
-    "v1.4": "fold1",
-    "v2.4": "fold5",
-    "v3.4": "fold2",
-    "v4.4": "fold1",
-    "v5.4": "fold2",
-}
 
 # Hardware/torch/batch-independent model facts (fp32 weights, params only).
 MODEL_STATIC = {

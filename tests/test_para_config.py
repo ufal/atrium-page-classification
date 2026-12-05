@@ -20,20 +20,9 @@ def _components() -> dict:
     return {c["name"]: c for c in _load_para_config(str(SETUP_DIR))["components"]}
 
 
-def test_ultralytics_is_declared_as_a_conditional_agpl_component():
-    """run.py logs `ultralytics` on every --yolo run; without an entry it resolved to UNKNOWN."""
-    comp = _components()["ultralytics"]
-    assert comp["license"] == "AGPL-3.0"
-    assert comp["loaded"] == "conditional"
-
-
 def test_deepdoctection_is_not_declared():
     """No code in this repository imports DeepDoctection, so it is not a component of any run."""
     assert "deepdoctection" not in _components()
-
-
-def test_lindat_dataset_is_cc_by_nc():
-    assert _components()["lindat_dataset"]["license"] == "CC BY-NC 4.0"
 
 
 def test_the_fine_tuned_models_are_cc_by_nc():

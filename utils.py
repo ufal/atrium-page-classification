@@ -1,16 +1,11 @@
-import os
 import re
-import sys
-import time
 import warnings
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
 from PIL import Image, ImageFile
-from sklearn.metrics import ConfusionMatrixDisplay, classification_report
 
 from atrium_document import canonical_doc_id
 
@@ -96,7 +91,7 @@ def as_pairs(prediction) -> list:
     """One prediction as (class index, score) pairs, best first.
 
     `ImageClassifier.infer_dataloader` returns pairs for every top-N. A bare class index (an older
-    caller, or YOLO before the same change) has no score, so its score is None, not the index.
+    caller) has no score, so its score is None, not the index.
     """
     if isinstance(prediction, (int, np.integer)):
         return [(int(prediction), None)]
@@ -191,148 +186,3 @@ def dataframe_results(
         rawdf[categories] = raw_weights
 
     return rdf, rawdf
-
-
-def _advise_category_drift(categories: list, directory: str) -> None:
-    """Say on stderr when a filesystem-derived class list is not the declared 11 labels.
-
-    ADVISORY ONLY. It never raises, never alters `categories`, and abstains in silence
-    when no reference list can be imported. Reported in the house idiom of
-    `atrium_document.py::_note()` -- visible, but nothing stops.
-
-    WHAT IT MAKES VISIBLE. `collect_images()` derives its class list from the
-    sub-directories of the dataset root, sorted. Files at that level are ignored --
-    the shipped `small_data_samples/` carries a `LICENSE` file beside its eleven label
-    folders -- and so are hidden entries. (Before that filter, `sorted(os.listdir())`
-    listed the `LICENSE` file as a twelfth category at index 2 and the per-category
-    `os.listdir()` then raised `NotADirectoryError`.)
-
-    What a directory filter cannot catch is a stray or missing DIRECTORY: an
-    `unsorted/` holding pen, a mistyped label folder, or a category directory that is
-    simply absent. Each of those shifts the indices and returns perfectly cleanly --
-    nothing errors, the run trains or evaluates against a silently permuted label
-    space, and the confusion matrix names the wrong classes. This check names the
-    entries responsible.
-    """
-    try:
-        try:
-            # Hub-canonical registry first: `page-category` is the SKOS concept scheme
-            # these directory names are the notations of.
-            from atrium_vocab import labels_for
-
-            expected = list(labels_for("page-category"))
-        except ImportError:
-            from model_registry import CATEGORIES
-
-            expected = list(CATEGORIES)
-    except Exception:  # no reference list reachable -- a check that can break a run is worse than none
-        return
-
-    # Sets only: the reference list is sorted alphabetically and so is `categories`,
-    # but order is not what this check is about and comparing it would be noise.
-    not_a_category = sorted(set(categories) - set(expected))
-    absent = sorted(set(expected) - set(categories))
-    if not not_a_category and not absent:
-        return
-
-    print(
-        f"[utils] NOTE – collect_images({directory!r}): the {len(categories)} entries derived from the "
-        f"filesystem are not the {len(expected)} declared page categories -- "
-        f"present but not a category {not_a_category}; declared but absent {absent}. "
-        f"Class indices here are positional, so each disagreement shifts the labels after it out of step "
-        f"with model_registry.CATEGORIES. Nothing has been changed; rename, add or remove the directories "
-        f"listed above if that is not intended.",
-        file=sys.stderr,
-    )
-
-
-def collect_images(directory: str, ordered: bool = True) -> (list, list, list):
-    print(f"Collecting images from {directory}...")
-
-    # One category per sub-directory. Files at this level (the `LICENSE` shipped in
-    # `small_data_samples/`) and hidden entries (`.ipynb_checkpoints/`, `.DS_Store`) are
-    # not categories: listing them would shift every class index after them, and a file
-    # would make the per-category os.listdir() below raise NotADirectoryError.
-    categories = sorted(
-        entry
-        for entry in os.listdir(directory)
-        if not entry.startswith(".") and os.path.isdir(os.path.join(directory, entry))
-    )
-    print(f"Category input directories found: {categories}")
-
-    # Advisory only -- never raises, never touches `categories`. Reports a stray or
-    # missing category DIRECTORY, which the filter above cannot tell from a real one.
-    _advise_category_drift(categories, directory)
-
-    total_files, total_labels, total_classes = [], [], []
-    for category_idx, category in enumerate(categories):
-        all_category_files = os.listdir(os.path.join(directory, category))
-
-        total_files += [os.path.join(directory, category, file) for file in all_category_files]
-
-        label_template = np.zeros(len(categories))
-        label_template[category_idx] = 1
-
-        total_labels += [label_template] * len(all_category_files)
-        total_classes += [category_idx] * len(all_category_files)
-
-    label, count = np.unique(total_classes, return_counts=True)
-    for label_id, label_count in zip(label, count):
-        print(f"{categories[int(label_id)]}:\t{label_count}\t{round(label_count / len(total_labels) * 100, 2)}%")
-
-    if ordered:
-        # sorting in alphabetical order to ensure consistent order
-        sorted_pairs = sorted(zip(total_files, total_labels), key=lambda pair: pair[0])
-        total_files, total_labels = zip(*sorted_pairs)
-        total_files, total_labels = list(total_files), list(total_labels)
-
-    return total_files, total_labels, categories
-
-
-def confusion_plot(
-    predictions: list, trues: list, categories: list, out_model: str, top_N: int = 1, output_dir: str = None
-):
-    single_pred = []
-    kept_trues = []
-    correct = 0
-    for pred_scores, true_class in zip(predictions, trues):
-        if pred_scores is None:  # an image the loader could not read: neither right nor wrong
-            continue
-        kept_trues.append(true_class)
-        # The best top_N classes; a hit anywhere among them counts as correct (Top-N accuracy).
-        classes = [index for index, _ in as_pairs(pred_scores)[:top_N]]
-        if true_class in classes:
-            correct += 1
-            single_pred.append(true_class)
-        else:
-            single_pred.append(classes[0])
-    trues = kept_trues
-
-    print("=" * 40)
-    print("Percentage correct: ", round(100 * correct / len(trues), 2))
-    print("=" * 40)
-    print(classification_report(trues, single_pred, target_names=categories, digits=4, zero_division=0))
-
-    # Confusion matrix display and normalized output
-    disp = ConfusionMatrixDisplay.from_predictions(
-        trues, single_pred, cmap="inferno", normalize="true", display_labels=np.array(categories)
-    )
-
-    short_labels = [f"{label[0]}{label.split('_')[-1][0] if '_' in label else ''}" for label in disp.display_labels]
-
-    print(f"\t{' '.join(disp.display_labels)}")
-    for ir, row in enumerate(disp.confusion_matrix):
-        print(f"{disp.display_labels[ir]}\t{'   '.join([str(val) if val > 0 else ' -- ' for val in np.round(row, 2)])}")
-
-    # Customize x-axis tick labels to show only the first character of each label
-    tick_positions = disp.ax_.get_xticks()
-    disp.ax_.set_xticks(tick_positions)
-    disp.ax_.set_xticklabels(short_labels)
-
-    time_stamp = time.strftime("%Y%m%d-%H%M")
-    disp.ax_.set_title(f"TOP-{top_N} Confusion matrix {out_model} - {round(100 * correct / len(trues), 2)}%")
-    out = (
-        f"{output_dir if output_dir else 'result'}/plots/{time_stamp}_{len(trues)}_{out_model}_conf_mat_TOP-{top_N}.png"
-    )
-    plt.savefig(out, bbox_inches="tight", dpi=300)
-    plt.close()

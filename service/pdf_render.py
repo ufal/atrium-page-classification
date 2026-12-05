@@ -6,9 +6,9 @@ classifies the image. The engine is **pypdfium2** (PDFium; Apache-2.0 or BSD-3-C
 in ``setup/para_config.txt``) since atrium-project#72; PyMuPDF (AGPL-3.0, declared nowhere) did it
 before. A page is rendered the way PyMuPDF's ``get_pixmap(dpi=...)`` rendered it: the whole page,
 annotations and form fields included, at ``dpi / 72`` pixels per PDF point. The engines were
-compared against ``pdftoppm`` (the renderer ``data_scripts/unix/pdf2png.sh`` made the training
-pages with) in ``data_scripts/pdf_rasteriser_comparison.md``; the comparison script renders with
-this module, so what it measures is what the service does.
+compared against ``pdftoppm`` (the renderer the training pages were made with) in
+``data_scripts/pdf_rasteriser_comparison.md``; the comparison script (on the ``research`` branch)
+renders with this module, so what it measures is what the service does.
 
 Torch-free and FastAPI-free on purpose: the script and the fast test lane import it directly.
 
