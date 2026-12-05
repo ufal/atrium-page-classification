@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APT_PACKAGES: "build-essential g++ libgl1 libglib2.0-0"
+  APT_PACKAGES: "build-essential g++"
   PRE_INSTALL_TORCH: "torch==2.7.1 torchvision==0.22.1"
   REQUIREMENTS: "setup/requirements.txt setup/requirements-test.txt service/requirements.txt"
 

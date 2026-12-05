@@ -3,7 +3,7 @@ tests/test_run.py
 =================
 In-process CLI validation tests for run.py (Phase 1 / hub issue #10).
 
-run.py defers its heavy imports (numpy/pandas/sklearn and the torch chain) into
+run.py defers its heavy imports (numpy/pandas and the torch chain) into
 main(), so importing it and exercising early CLI validation requires no ML
 dependencies at all — these tests replace the former subprocess smoke tests,
 which crashed in torch-free environments before argparse ever ran.
@@ -62,7 +62,7 @@ def test_cli_missing_input(tmp_path, monkeypatch, capsys):
     empty = tmp_path / "empty"
     empty.mkdir()
 
-    rc = main(["-d", str(empty), "--no-inner", "--no-train", "--no-eval"])
+    rc = main(["-d", str(empty), "--no-inner"])
 
     assert rc == 0
     assert "No valid image files found" in capsys.readouterr().out
@@ -75,7 +75,7 @@ def _paradata_of_an_empty_run(tmp_path, monkeypatch, *flags):
     monkeypatch.chdir(tmp_path)
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert main(["-d", str(empty), "--no-inner", "--no-train", "--no-eval", *flags]) == 0
+    assert main(["-d", str(empty), "--no-inner", *flags]) == 0
     return json.loads(next((tmp_path / "result" / "paradata").glob("*.json")).read_text(encoding="utf-8"))
 
 
@@ -103,14 +103,17 @@ def test_build_parser_defaults_follow_config():
     assert args.topn == config.getint("SETUP", "top_N")
     assert args.base == config.get("SETUP", "base_model")
     assert args.file_format == config.get("SETUP", "files_format")
-    assert args.train == config.getboolean("TRAIN", "Training")
     assert args.file is None and args.directory is None
-    assert args.eval_dir == config.get("EVAL", "FOLDER_PAGES")
 
 
-def test_eval_dir_overrides_the_config_folder():
-    args = build_parser(_config()).parse_args(["--eval", "--eval_dir", "/data/fold1_test"])
-    assert args.eval_dir == "/data/fold1_test"
+def test_training_evaluation_and_yolo_are_not_options_here(capsys):
+    """Training, evaluation, weight averaging and the YOLO backend are on the `research` branch:
+    the production command line classifies only."""
+    parser = build_parser(_config())
+    for flag in ("--train", "--eval", "--eval_dir", "--folds", "--folds_csv", "--average", "--yolo"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([flag])
+    assert "YOLO" not in parser.description
 
 
 REVISIONS = ["v1.3", "v2.3", "v3.3", "v4.3", "v5.3", "v1.4", "v2.4", "v3.4", "v4.4", "v5.4"]
@@ -129,77 +132,12 @@ def test_a_revision_without_a_registry_entry_keeps_the_requested_base():
     assert resolve_revision_base("main", "timm/regnety_160.swag_ft_in1k") == "timm/regnety_160.swag_ft_in1k"
 
 
-def test_eval_reads_the_eval_dir(tmp_path, monkeypatch, capsys):
-    """`--eval --eval_dir D` collects the pages of D, not of [EVAL] FOLDER_PAGES."""
-    pytest.importorskip("torch")
-    import utils
-
-    class Collected(Exception):
-        pass
-
-    def collect_images(directory, ordered=True):
-        raise Collected(directory)
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(utils, "collect_images", collect_images)
-    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches
-    pages = tmp_path / "fold1_test"
-    with pytest.raises(Collected) as excinfo:
-        main(["--eval", "--no-hf", "--eval_dir", str(pages), "-rev", "v2.4"])
-    assert excinfo.value.args == (str(pages),)
-    assert "Using google/vit-base-patch16-224 instead" in capsys.readouterr().out
-
-
 def test_topn_upper_bound_matches_category_count(capsys):
     """The --topn ceiling tracks the model registry, not a magic number."""
     with pytest.raises(SystemExit) as excinfo:
         main(["--topn", str(len(CATEGORIES) + 1), "-d", "."])
     assert excinfo.value.code == 2
     assert f"between 1 and {len(CATEGORIES)}" in capsys.readouterr().err
-
-
-def test_an_evaluation_counts_its_pages_and_declares_the_dataset(tmp_path, monkeypatch):
-    """The paradata of --eval counts the pages it scored and the tables it wrote, and carries the
-    dataset's CC BY-NC license: the TRUE column is the dataset's annotation (atrium-project#15)."""
-    pytest.importorskip("torch")
-    import json
-
-    import numpy as np
-    from PIL import Image
-
-    import classifier
-    import utils
-
-    pages = tmp_path / "pages"
-    for index, category in enumerate(CATEGORIES):  # one page each: the report wants every category present
-        (pages / category).mkdir(parents=True)
-        Image.new("RGB", (8, 8)).save(pages / category / f"DOC{index}-1.png")
-
-    class FakeClassifier:
-        def __init__(self, checkpoint, num_labels, store_dir):
-            pass
-
-        def load_model(self, path):
-            pass
-
-        def process_images(self, files, labels, batch, train):
-            return list(labels)
-
-        def infer_dataloader(self, labels, top_n, raw):
-            return [[(int(np.argmax(label)), 1.0)] for label in labels], None
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(classifier, "ImageClassifier", FakeClassifier)
-    monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches
-    assert main(["--eval", "--no-hf", "--no-raw", "-tn", "1", "--eval_dir", str(pages), "-rev", "v4.4"]) == 0
-
-    record = json.loads(next((tmp_path / "result" / "paradata").glob("*.json")).read_text(encoding="utf-8"))
-    assert record["statistics"]["input_files_total"] == len(CATEGORIES)
-    assert record["statistics"]["successfully_processed"] == len(CATEGORIES)
-    assert record["statistics"]["output_counts_by_type"] == {"csv": 1, "png": 1}
-    # paradata 3.0 (atrium-project#84): each component with its own terms, as facts; no licence
-    assert "lindat_dataset" in {component["name"] for component in record["components"]}
-    assert "license" not in record and "license_detail" not in record
 
 
 def test_a_run_names_its_files_by_name_and_sha512_never_by_path(tmp_path):

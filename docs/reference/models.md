@@ -3,7 +3,7 @@
 For anyone who picks a model or reads a revision name: the fine-tuned classifiers, how their revisions are named,
 which five make the ensemble, and how big they are.
 This page is the one home of the model list; [service/README.md](../../service/README.md) links here. How well the
-models do: [../evaluation/results.md](../evaluation/results.md). The code-side source of truth is
+models do: [the evaluation](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md), on the `research` branch. The code-side source of truth is
 [model_registry.py](../../model_registry.py).
 
 On this page:
@@ -49,7 +49,8 @@ A revision is named `vX.Y`. `X` is the model slot, a base model:
 `Y` is the generation: which annotated data the model was trained on. Generations `.0`–`.2` are the early, smaller
 annotation rounds (up to 14,270 pages), in which slots 1 and 4 held EfficientNetV2-S and EfficientNetV2-L; `.3` is
 the full 48,499-page dataset with five-fold cross-validation; `.4` is the same five base models retrained on the
-subset whose licence is CC BY-NC 4.0. The data of each generation: [../evaluation/data.md](../evaluation/data.md).
+subset whose licence is CC BY-NC 4.0. The data of each generation: [the data](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/data.md), on the
+`research` branch.
 
 A revision builds on the base model `model_registry.py` lists for it, whatever `--base` or the config says, because
 the image transforms are made from the base (exact key first, then the first key the revision starts with). `--base`
@@ -91,14 +92,15 @@ Hub; `v4.3` is what `main` serves.
 | `v4.4`   | `timm/regnety_160.swag_ft_in1k`          | `fold1` | 384        | 322,393,660        | balanced option; the single model the quick start uses       |
 | `v5.4`   | `google/vit-large-patch16-384`           | `fold2` | 384        | 1,214,808,108      | the largest model, slowest inference                         |
 
-The fold is the cross-validation split each model was trained on (`REVISION_BEST_FOLDS`); the rule is
-`splitN ↔ foldN column ↔ seed = 420 + (N−1)`. Resolution and parameter size come from `MODEL_STATIC`, which
+The fold is the cross-validation split each model was trained on; the rule is
+`splitN ↔ foldN column ↔ seed = 420 + (N−1)` (the training code, on the `research` branch). Resolution and parameter
+size come from `MODEL_STATIC`, which
 `--parallel` reads to group models by memory before running them. The service loads these five at start and exposes
 them as `available_models` in `GET /info`; any other `version` that resolves to a base model is downloaded on its
 first request.
 
 On their held-out test pages the five do not differ much: 94.64–95.87 % top-1, and models scored on the same fold do
-not differ significantly ([results](../evaluation/results.md)). The service's descriptions used to call `v5.4` the most
+not differ significantly ([results](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md)). The service's descriptions used to call `v5.4` the most
 accurate and `v4.4` the best performing small model; the held-out evaluation does not support either.
 
 [tests/test_best_ensemble_distinct.py](../../tests/test_best_ensemble_distinct.py) guards the ensemble: its static
@@ -110,16 +112,16 @@ half asserts that the five revisions name five distinct base models, and its `-m
 
 `REVISION_TO_BASE_MODEL` holds two numberings, and reading it as one is the mistake:
 
-* **Sweep numbering:** one number per candidate base model of the 2025 sweep, as recorded in
-  [model_accuracies_new.csv](../../model_accuracies_new.csv): `v4.` = EfficientNetV2-L, `v6.` = RegNetY-120,
+* **Sweep numbering:** one number per candidate base model of the 2025 sweep, as recorded in the sweep's accuracy
+  table (on the `research` branch): `v4.` = EfficientNetV2-L, `v6.` = RegNetY-120,
   `v7.` = RegNetY-160, `v8.` = RegNetY-640, `v9.`/`v10.`/`v11.` = the DiT family, `v12.` = EfficientNetV2-M.
 * **Published numbering:** the five sweep winners, re-published under compact names: `v1.3` = EfficientNetV2-M
   (sweep `v12.3.1`), `v2.3` = ViT-B/16-224, `v3.3` = ViT-B/16-384, `v4.3` = RegNetY-160 (sweep `v7.3.1`),
   `v5.3` = ViT-L/16-384.
 
 They collide on `v1.3` and `v4.3`. The published meaning wins, by exact-key-first resolution rather than by the order
-of the keys. `model_accuracies_new.csv` records the sweep namespace; the Hugging Face model card and this
-documentation use the published one. The sweep itself: [../evaluation/sweep-2025.md](../evaluation/sweep-2025.md).
+of the keys. The sweep's table records the sweep namespace; the Hugging Face model card and this documentation use
+the published one. The sweep itself: [the 2025 sweep](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/sweep-2025.md).
 
 ## Size
 
@@ -134,17 +136,14 @@ documentation use the published one. The sweep itself: [../evaluation/sweep-2025
 
 The largest model, ViT-large (`v5.X`), has the most capacity and needs the most memory (1.2 GB on disk). The smallest,
 EfficientNetV2-M (`v1.X`, 213 MB), suits low-resource machines. ViT-base-384 (`v3.X`, 345 MB) balances size and
-accuracy. How accurate each is: [../evaluation/results.md](../evaluation/results.md).
+accuracy. How accurate each is: [the evaluation](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md).
 
 Up to 1 GB of disk is needed for the model files and checkpoints of a run, and up to 7 GB for the Python libraries.
 A model downloaded with `--hf` is saved to `model/model_<revision without dots>`, for example `model/model_v44`.
 
 ## Alternatives beside the main line
 
-* **YOLO-cls.** `--yolo` swaps the Hugging Face models for an Ultralytics YOLO classification model (`--yolo_base`,
-  for example `yv8s`; the `[YOLO]` section of [the configuration](../configuration.md#yolo)). It is an option for
-  training and inference with a different speed and accuracy trade-off; it does not support `--hf` or `--best`, and
-  it brings the AGPL-3.0 licence of Ultralytics into the run ([licences](licences.md)). It has not been evaluated
-  here.
+* **YOLO-cls.** An Ultralytics YOLO classification backend (AGPL-3.0) is an experiment on the `research` branch. It
+  has not been evaluated, and it is not part of this command line or the service.
 * **CLIP.** A separate, CLIP-based classifier for the same categories lives on the repository's `clip` branch, with
   its own Hugging Face repository.

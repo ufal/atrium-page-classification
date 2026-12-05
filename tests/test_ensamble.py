@@ -3,8 +3,7 @@ tests/test_ensemble.py – Unit tests for ensemble.py, the softmax-averaging
 helpers used by parallel_best.py (batch CSVs) and the FastAPI service
 (in-memory JSON).
 
-Distinct from test_averaging.py, which covers the standalone
-supplementary/scripts/averaging.py CLI loader.
+The standalone averaging script and its tests are on the research branch.
 """
 
 import pandas as pd

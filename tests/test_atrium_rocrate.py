@@ -446,6 +446,22 @@ class TestSourceConcepts:
         for term in (by_id[self.AMCR], by_id[other]):
             assert not {"sameAs", "exactMatch", "closeMatch", "skos:exactMatch"} & set(term)
 
+    def test_a_lines_further_terms_are_named_too(self, record):
+        """keyword-extract#2: `additional_categories` with their parallel id lists become concepts
+        as `teater_category` does; a further term without ids, or a list without its ids, adds none."""
+        item = {
+            "teater_category": "kostel",
+            "teater_category_ids": [{"source": "amcr", "id": "HES-000021"}],
+            "additional_categories": ["hradiště", "sonda"],
+            "additional_category_ids": [[{"source": "teater", "id": "1333"}], []],
+        }
+        by_id = _by_id(self._crate(record, item))
+        assert by_id[self.AMCR]["name"] == "kostel"
+        assert by_id[self.TEATER]["name"] == "hradiště"
+        assert not [e for e in by_id.values() if e.get("name") == "sonda"]
+        unpaired = dict(item, additional_category_ids=None)
+        assert self.TEATER not in _by_id(self._crate(record, unpaired))
+
     def test_the_source_uris_survive_degraded_mode(self, record, monkeypatch):
         monkeypatch.setattr(rc, "atrium_vocab", None)
         crate = self._crate(record, {"teater_category": "kostel", "teater_category_ids": [{"source": "amcr", "id": "HES-000021"}]})

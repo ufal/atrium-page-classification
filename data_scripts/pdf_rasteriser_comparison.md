@@ -7,12 +7,12 @@ one-call equivalent of the PyMuPDF render it replaces (`service/pdf_render.py`).
 
 ## Why not the others
 
-| Engine                                                                 | Licence                                          | As a component of every PDF record                                                                            | Verdict                                                        |
-|------------------------------------------------------------------------|--------------------------------------------------|---------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
-| PyMuPDF (the old engine)                                               | AGPL-3.0 (or commercial)                         | would make every `/predict_document` record **AGPL-3.0** once declared; it was installed and declared nowhere | replaced                                                       |
-| pdftoppm (poppler; `data_scripts/unix/pdf2png.sh`, the training pages) | GPL-2.0-or-later                                 | would make every PDF record **GPL-3.0**, and adds poppler-utils plus a subprocess per PDF to the image        | kept as the reference and for the Unix data script             |
-| Ghostscript (`data_scripts/windows/pdf2png.bat`, via ImageMagick)      | AGPL-3.0                                         | as PyMuPDF                                                                                                    | host-side tool only, never in an image                         |
-| **pypdfium2** (PDFium)                                                 | Apache-2.0 or BSD-3-Clause (PDFium BSD-3-Clause) | records stay **MIT** (the models' licence); declared `conditional` in `setup/para_config.txt`                 | **chosen**; atrium-alto-postprocess already reads PDFs with it |
+| Engine                                                  | Licence                                          | As a component of every PDF record                                                                            | Verdict                                                        |
+|---------------------------------------------------------|--------------------------------------------------|---------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
+| PyMuPDF (the old engine)                                | AGPL-3.0 (or commercial)                         | would make every `/predict_document` record **AGPL-3.0** once declared; it was installed and declared nowhere | replaced                                                       |
+| pdftoppm (poppler; the converter of the training pages) | GPL-2.0-or-later                                 | would make every PDF record **GPL-3.0**, and adds poppler-utils plus a subprocess per PDF to the image        | kept as the reference and for the training-page converter      |
+| Ghostscript (the Windows converter, via ImageMagick)    | AGPL-3.0                                         | as PyMuPDF                                                                                                    | host-side tool only, never in an image                         |
+| **pypdfium2** (PDFium)                                  | Apache-2.0 or BSD-3-Clause (PDFium BSD-3-Clause) | records stay **MIT** (the models' licence); declared `conditional` in `setup/para_config.txt`                 | **chosen**; atrium-alto-postprocess already reads PDFs with it |
 
 Until paradata 3.0, `para_licenses` computed a calculated licence label as the most restrictive of the
 components that ran, ranking GPL/AGPL above MIT, so an AGPL renderer would have put AGPL on every
@@ -21,12 +21,13 @@ licence, and none of them is the result's licence (atrium-project#6).
 
 ## What was measured
 
-`data_scripts/compare_pdf_rasterisers.py` renders every page with the service's own code and with
+[`compare_pdf_rasterisers.py`](https://github.com/ufal/atrium-page-classification/blob/research/data_scripts/compare_pdf_rasterisers.py), on the `research` branch with the
+other data scripts, renders every page with the service's own code and with
 the references at 300 dpi, and compares them at full size and at the classifier's input — the
 page resized to 224 × 224, where a difference can change a label. PSNR in dB, higher is closer:
 40 dB is a mean error of about 2.6 of 255 grey levels, 30 dB about 8. For scale, the models were
 trained with colour jitter of ±50 %, Gaussian blur up to radius 2 and sharpness 0.5–1.5
-(`classifier.py`), far larger than any difference below.
+(the training code, on `research`), far larger than any difference below.
 
 The first column is the one that matters: how far the service now is from **pdftoppm, the
 renderer the training pages were made with**. The second is how far the old engine was.
@@ -107,7 +108,7 @@ the training pages, was not on the GPU node, so the column against it stays empt
 already puts pypdfium2 as close to pdftoppm as PyMuPDF was. The fallback agreed on #6 (declare the
 training renderer with its licence) is not needed.
 
-To repeat it on other PDFs, in the service's environment plus PyMuPDF in a throwaway `--target` folder on
+To repeat it on other PDFs, from a `research` checkout, in the service's environment plus PyMuPDF in a throwaway `--target` folder on
 `PYTHONPATH` (and poppler-utils for the pdftoppm column):
 
 ```bash

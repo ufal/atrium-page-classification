@@ -13,7 +13,6 @@ No GPU, no trained model, and no network access required.
 """
 
 import types
-import warnings
 
 import pytest
 
@@ -22,7 +21,7 @@ Image = pytest.importorskip("PIL.Image")
 transforms = pytest.importorskip("torchvision.transforms")
 
 import classifier as C  # noqa: E402
-from utils import confusion_plot, dataframe_results, keep_readable  # noqa: E402
+from utils import dataframe_results, keep_readable  # noqa: E402
 
 CATEGORIES = ["RED", "GREEN", "BLUE"] + [f"OTHER_{i}" for i in range(8)]
 COLOURS = {"RED": (255, 0, 0), "GREEN": (0, 255, 0), "BLUE": (0, 0, 255)}
@@ -136,12 +135,3 @@ def test_the_trainer_collate_carries_no_indices():
 def test_predictions_that_do_not_match_the_images_are_refused():
     with pytest.raises(ValueError, match="aligned"):
         dataframe_results(["a-1.png", "a-2.png"], [[(0, 1.0)]], CATEGORIES, 1)
-
-
-def test_the_evaluation_report_skips_unreadable_images(tmp_path):
-    (tmp_path / "plots").mkdir()
-    predictions = [[(0, 0.9), (1, 0.1)], None, [(1, 0.8), (0, 0.2)]]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        confusion_plot(predictions, [0, 0, 1], ["A", "B"], "m", top_N=1, output_dir=str(tmp_path))
-    assert list((tmp_path / "plots").glob("*.png"))
