@@ -1385,3 +1385,16 @@ Documentation only; no code, test or configuration change.
 * **Checks:** the meta-contract lane: 56 passed. The test lane (torch, `setup/requirements.txt`,
   `setup/requirements-test.txt`, `service/requirements.txt`): 660 passed, 3 skipped (`max-skips` 3), coverage 76 %.
 * **Not pushed.**
+
+## 2026-12-06 — `research` takes fixes from `test` file by file
+
+* **Found:** after #89, CONTRIBUTING says to bring fixes into `research` with `git merge origin/test`, which replays
+  #89 and deletes the 99 moved files there. Recording the split first (`git merge -s ours origin/test`) does not hold
+  either: a later `git pull --rebase`, or an IDE update set to rebase, drops that merge and replays #89 the same way
+  (reproduced on nlp-enrich's throwaway branch).
+* **Changed:** CONTRIBUTING, the `research` section and the branch diagram: fixes are taken from `test` file by file,
+  never merged or rebased; the hub's research-branches section gives the commands.
+* **Branch:** `research` is still `b5e67f8`, with every file. Its first sync takes the hub pin, the record schema,
+  CONTRIBUTING and the logs by name; four workflows get the pin only, and the files #89 stripped keep their `research`
+  versions. Checked on a throwaway branch: no file deleted, no old pin left, and a rebase afterwards changes nothing.
+* **Not pushed.**
