@@ -142,6 +142,27 @@ tool's [workflow page](https://ufal.github.io/atrium-project/workflows/page-clas
   models are loaded, `/health` answers 200 while `/ready` and the two `/predict_*` endpoints answer 503, so wait for
   `/ready` to return 200 ([Start](service/README.md#start)).
 
+## On the `research` branch
+
+What left this tool's releases in 2.1.0-beta is on the
+[`research` branch](https://github.com/ufal/atrium-page-classification/tree/research), which has no CI, images or
+releases ([CONTRIBUTING](CONTRIBUTING.md#the-research-branch) says how it is kept in step). Inference, the ensemble,
+the models and the service are unchanged.
+
+- **Training, evaluation and weight averaging:** `run.py --train`, `--eval`, `--folds*` and `--average`, in
+  [`run.py`](https://github.com/ufal/atrium-page-classification/blob/research/run.py) and [`classifier.py`](https://github.com/ufal/atrium-page-classification/blob/research/classifier.py); the [training page](https://github.com/ufal/atrium-page-classification/blob/research/docs/training.md), the
+  [evaluation pages](https://github.com/ufal/atrium-page-classification/tree/research/docs/evaluation), [`result/stats/`](https://github.com/ufal/atrium-page-classification/tree/research/result/stats), [`result/plots/`](https://github.com/ufal/atrium-page-classification/tree/research/result/plots),
+  `result/ARUB_averaged_SHORT.csv`, `result/ARUP_averaged_SHORT.csv` and `model_accuracies_new.csv`. The
+  `result/tables/` of the released models stay here.
+- **The YOLO backend** (`--yolo`, Ultralytics, AGPL-3.0): [`yolo_classifier.py`](https://github.com/ufal/atrium-page-classification/blob/research/yolo_classifier.py).
+- **The data-preparation and analysis scripts:** [`data_scripts/`](https://github.com/ufal/atrium-page-classification/tree/research/data_scripts) (the `unix/` and `windows/`
+  converters, `compare_pdf_rasterisers.py`, `eval_by_document_overlap.py`, `collect_evaluation.py`,
+  `stage_fold_pages.py`), [`supplementary/scripts/`](https://github.com/ufal/atrium-page-classification/tree/research/supplementary/scripts) and the
+  [data-preparation page](https://github.com/ufal/atrium-page-classification/blob/research/docs/data-preparation.md). The renderer measurements,
+  [`data_scripts/pdf_rasteriser_comparison.md`](data_scripts/pdf_rasteriser_comparison.md), stay here.
+- **The decision-model experiment** (#58, parked with atrium-project#83): [`decide_pages.py`](https://github.com/ufal/atrium-page-classification/blob/research/decide_pages.py),
+  `decision_client.py`, [`decisions/`](https://github.com/ufal/atrium-page-classification/tree/research/decisions), `data_scripts/degrade_pages.py`.
+
 ## Documentation
 
 | For                 | To                                                                      | Read                                                                                                                                                                                                                               |
