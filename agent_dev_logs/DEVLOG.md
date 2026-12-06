@@ -6,8 +6,11 @@
 > atrium-project#77). **v1.9.5-beta** (2026-10-19, the runbook) is the first immutable release (atrium-project#72).
 > Since: **v1.13.0-beta** (11-06, the Galaxy entry point) · **v1.14.2-beta** (11-08, atrium-project#10's fixes) · **v2.0.0-beta** (2026-11-28, `9d5f4b8`: record 2.0,
 > atrium-project#84's decisions; immutable, with `images.json`); v1.14.0-beta and v1.14.1-beta were tagged,
-> not released. `test` = `vit` (the default branch) = the tag; `master` is `1e80e7a`. Hub workflows pinned to
-> `ff0a8ea` (`v1`). Latest entry: 2026-12-06 (the research split's pull request: the hub's record schema, Pillow; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> not released; then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `f8bf6ff`: the research split (#89)
+> and its docs commit, unreleased until 2.1.0-beta; `vit` (the default branch) = `fa3d408` (#89) catches up with the
+> release pull request; `master` is `1e80e7a`. `research` holds the experiments and takes the files `test` updated by
+> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-06 (before 2.1.0-beta: the
+> moved parts named with links; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1397,4 +1400,20 @@ Documentation only; no code, test or configuration change.
 * **Branch:** `research` is still `b5e67f8`, with every file. Its first sync takes the hub pin, the record schema,
   CONTRIBUTING and the logs by name; four workflows get the pin only, and the files #89 stripped keep their `research`
   versions. Checked on a throwaway branch: no file deleted, no old pin left, and a rebase afterwards changes nothing.
+* **Not pushed.**
+
+## 2026-12-06 — before 2.1.0-beta: the moved parts named with their links
+
+* **Asked (the user, 12-06):** review `test`, `vit` and `research` and close the gaps before 2.1.0-beta; `research`
+  never tracks `test` and takes the files `test` updated by name at each tag release.
+* **Found:** #89 merged; `test` = `f8bf6ff` (with the docs commit after it), `vit` = `fa3d408` (the release pull request
+  closes the gap); `research` (`7076c1d`) synced from `f8bf6ff` by file, no file lost, no old pin. The `v2.1.0-beta` row
+  named the scripts and results only as kinds; `data_scripts/pdf_rasteriser_comparison.md` showed a command of a script
+  now on `research`.
+* **Docs:** the README's "On the `research` branch" section names every moved part with a link; the `v2.1.0-beta` row
+  names the files and links the branch (`result/tables/` stays); the rasteriser page says where its script is;
+  CONTRIBUTING's research section says how it is synced.
+* **Logs:** Status lines in plan and digest 58.
+* **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
+  for `v2.1.0-beta`.
 * **Not pushed.**

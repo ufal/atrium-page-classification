@@ -67,7 +67,9 @@ every page to its input size, so the extra column changes nothing it sees; the s
 The difference that decides is a changed label. It was measured on the 15 born-digital AMČR reports of
 atrium-digital-convert#5 (2,514 pages, 34 to 529 per report), split into parts of 40 pages, with the service's
 renderer against PyMuPDF and the ensemble of every published model (`--version all`), page-classification
-`v1.9.4-beta`, on an RTX A4000 (atrium-project#72, job 7147054):
+`v1.9.4-beta`, on an RTX A4000 (atrium-project#72, job 7147054); `compare_pdf_rasterisers.py` is on the
+[`research` branch](https://github.com/ufal/atrium-page-classification/blob/research/data_scripts/compare_pdf_rasterisers.py)
+since 2.1.0-beta:
 
 ```bash
 python3 data_scripts/compare_pdf_rasterisers.py <part>.pdf --labels --version all --out <part>.md
