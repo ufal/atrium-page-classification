@@ -379,25 +379,31 @@ def _controlled_values(record: Dict[str, Any]) -> List[Tuple[str, str]]:
 def _source_concepts(record: Dict[str, Any]) -> List[Tuple[str, str, str]]:
     """Every (source, id, label) the record's enrichment items name, deduplicated and sorted.
 
-    The ids come from `teater_category_ids`; an item without them contributes nothing, since its
-    `teater_category` label alone cannot be resolved without guessing. When two items name the
-    same concept under different labels, the first label in sort order is kept, so the output
-    stays deterministic.
+    The ids come from `teater_category_ids` and, for the further terms of a line
+    (keyword-extract#2), from `additional_category_ids`, one list per entry of
+    `additional_categories` in the same order. A term without ids contributes nothing, since its
+    label alone cannot be resolved without guessing. When two items name the same concept under
+    different labels, the first label in sort order is kept, so the output stays deterministic.
     """
     labels: Dict[Tuple[str, str], str] = {}
     for item in (record.get("enrichment") or {}).get("items") or []:
         if not isinstance(item, dict):
             continue
-        label = item.get("teater_category")
-        for ref in item.get("teater_category_ids") or []:
-            if not isinstance(ref, dict):
-                continue
-            source, concept_id = ref.get("source"), ref.get("id")
-            if source not in SOURCE_CONCEPTS or not isinstance(concept_id, str) or not concept_id:
-                continue
-            name = label if isinstance(label, str) and label else concept_id
-            key = (source, concept_id)
-            labels[key] = min(labels.get(key, name), name)
+        terms = [(item.get("teater_category"), item.get("teater_category_ids"))]
+        extra_labels = item.get("additional_categories")
+        extra_ids = item.get("additional_category_ids")
+        if isinstance(extra_labels, list) and isinstance(extra_ids, list):
+            terms += list(zip(extra_labels, extra_ids, strict=False))
+        for label, refs in terms:
+            for ref in refs if isinstance(refs, list) else []:
+                if not isinstance(ref, dict):
+                    continue
+                source, concept_id = ref.get("source"), ref.get("id")
+                if source not in SOURCE_CONCEPTS or not isinstance(concept_id, str) or not concept_id:
+                    continue
+                name = label if isinstance(label, str) and label else concept_id
+                key = (source, concept_id)
+                labels[key] = min(labels.get(key, name), name)
     return sorted((source, concept_id, name) for (source, concept_id), name in labels.items())
 
 

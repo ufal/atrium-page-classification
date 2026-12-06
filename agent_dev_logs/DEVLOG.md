@@ -7,7 +7,7 @@
 > Since: **v1.13.0-beta** (11-06, the Galaxy entry point) · **v1.14.2-beta** (11-08, atrium-project#10's fixes) · **v2.0.0-beta** (2026-11-28, `9d5f4b8`: record 2.0,
 > atrium-project#84's decisions; immutable, with `images.json`); v1.14.0-beta and v1.14.1-beta were tagged,
 > not released. `test` = `vit` (the default branch) = the tag; `master` is `1e80e7a`. Hub workflows pinned to
-> `ff0a8ea` (`v1`). Latest entry: 2026-11-29 (#58: the DM command line re-based on record 2.0, not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> `ff0a8ea` (`v1`). Latest entry: 2026-12-06 (the research split's pull request: the hub's record schema, Pillow; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1340,4 +1340,61 @@ Documentation only; no code, test or configuration change.
   Status column; it now follows the d13 text in Highlights, and Status is empty, as for a released row.
 * **Docs:** `result/README.md` says the paradata of its two demonstration runs were made with v2.0.0-beta.
 * **Checks:** `check_version.py --tag v2.0.2-beta --require-tag` passes; the fast suite passes.
+* **Not pushed.**
+
+## 2026-12-04 — the research split: experiments leave `test` for the `research` branch
+
+* **Asked (the user, 12-04):** the default branches carry the production tool only; experimental code and docs
+  live on a `research` branch in every tool repository (motyc on atrium-keyword-extract#2, `7411504181`; the user,
+  `7411736657`). Here: the YOLO models, and with the user's approval of the extras, training and evaluation, the
+  decision-model experiment and the research scripts and results.
+* **Moved to `research`:** `yolo_classifier.py`; `decide_pages.py`, `decision_client.py`, `decisions/` (#58);
+  `data_scripts/` except `pdf_rasteriser_comparison.md` (the converters, `collect_evaluation.py`,
+  `compare_pdf_rasterisers.py`, `degrade_pages.py`, `eval_by_document_overlap.py`, `stage_fold_pages.py`);
+  `supplementary/` (the scripts, the figures, the SLURM jobs); `result/stats`, `result/plots`, the evaluation tables and
+  the ARUB/ARUP examples; `model_accuracies_new.csv`; `docs/training.md`, `docs/data-preparation.md`,
+  `docs/evaluation/`; their tests (about 25 files).
+* **Stripped from the production code:** `run.py` loses `--train`, `--eval`, `--eval_dir`, `--folds`, `--folds_csv`,
+  `--fold_column`, `--average`, `-ap`, `--yolo`, `--yolo_base` and about 400 lines; `classifier.py` keeps inference
+  (`train_model`, `push_to_hub`, the splits, averaging and the sampler go); `utils.py` loses `confusion_plot`,
+  `collect_images` and `_advise_category_drift`; `model_registry.py` loses `REVISION_BEST_FOLDS`; the paradata lose
+  the `yolo` parameter. `setup/config.txt` loses `[TRAIN]`, `[EVAL]`, `[YOLO]`; the requirements lose `evaluate`,
+  `matplotlib`, `scikit-learn`, `tensorboard`, `ultralytics`; the images lose `YOLO_AUTOINSTALL` and `libgl1
+  libglib2.0-0`; `para_config.txt` loses the dataset, ultralytics and decision-model rows.
+* **Stays:** the five-model ensemble, every inference flag, the service, the model registry, the 2026-11-28 demo
+  tables, `data_scripts/pdf_rasteriser_comparison.md` (the service README cites it). Three figures the docs show moved
+  from `supplementary/figures/` to `docs/figures/`.
+* **Docs:** README, usage, configuration, how-it-works, development, `reference/{cli,models,licences,paradata,outputs}`,
+  `result/README.md`, `decisions/history.md` (links to `research`), CONTRIBUTING (the `research` row and section; the
+  `v2.1.0-beta` row; the documentation table without `docs/evaluation/`); the #58 plan's status.
+* **Branch:** `research` is cut from `test` before this pull request merges; afterwards it records the merge with
+  `git merge -s ours origin/test`, so later syncs from `test` keep the moved parts. Nothing on `research` is merged
+  into `test`.
+* **Not pushed.**
+
+## 2026-12-06 — the research split's pull request (#89): the record schema of the hub's `0ba471d`; Pillow in the light lane
+
+* **Found:** #89 moves the hub pin to `0ba471d` and re-vendors `atrium_document.schema.json`, `atrium_rocrate.py` and
+  `tests/test_atrium_rocrate.py` (atrium-project#104: the further vocabulary terms of a line,
+  `additional_categories` and `additional_category_ids`; atrium-keyword-extract#2), but `service/openapi.json` was not
+  re-exported: `build / test` and the API image's smoke failed on the stale spec. The meta-contract lane installs
+  `setup/requirements-test.txt` alone, and that lost Pillow with `matplotlib`, so the app did not import there.
+* **Changed:** `service/openapi.json` re-exported; `setup/requirements-test.txt` declares `Pillow>=13.0.0`; the
+  CONTRIBUTING `v2.1.0-beta` row says the record schema accepts the further terms and that the images drop `libgl1`
+  and `libglib2.0-0`.
+* **Checks:** the meta-contract lane: 56 passed. The test lane (torch, `setup/requirements.txt`,
+  `setup/requirements-test.txt`, `service/requirements.txt`): 660 passed, 3 skipped (`max-skips` 3), coverage 76 %.
+* **Not pushed.**
+
+## 2026-12-06 — `research` takes fixes from `test` file by file
+
+* **Found:** after #89, CONTRIBUTING says to bring fixes into `research` with `git merge origin/test`, which replays
+  #89 and deletes the 99 moved files there. Recording the split first (`git merge -s ours origin/test`) does not hold
+  either: a later `git pull --rebase`, or an IDE update set to rebase, drops that merge and replays #89 the same way
+  (reproduced on nlp-enrich's throwaway branch).
+* **Changed:** CONTRIBUTING, the `research` section and the branch diagram: fixes are taken from `test` file by file,
+  never merged or rebased; the hub's research-branches section gives the commands.
+* **Branch:** `research` is still `b5e67f8`, with every file. Its first sync takes the hub pin, the record schema,
+  CONTRIBUTING and the logs by name; four workflows get the pin only, and the files #89 stripped keep their `research`
+  versions. Checked on a throwaway branch: no file deleted, no old pin left, and a rebase afterwards changes nothing.
 * **Not pushed.**
