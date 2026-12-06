@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   workflow-lint:
-    uses: ufal/atrium-project/.github/workflows/workflow-lint.reusable.yml@0931188b5f526e12132b51af048a150194f47ad3  # v1
+    uses: ufal/atrium-project/.github/workflows/workflow-lint.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
     with:
       require-sha-pins: true
-      hub-ref: 0931188b5f526e12132b51af048a150194f47ad3
+      hub-ref: 0ba471dfb305c6fc035687923c138d2b57433bd5

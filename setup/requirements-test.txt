@@ -8,15 +8,15 @@ pydantic==2.13.5
 httpx2
 python-multipart
 openapi-spec-validator
-matplotlib
-# pandas/scikit-learn are what utils.py imports at module level, so without them the fast
-# lane cannot even COLLECT tests/test_utils.py, test_atrium_document_adapter.py,
-# test_run.py, test_averaging.py, … (9 collection errors, exit 2). The Docker lane never
-# noticed because it also installs setup/requirements.txt; a clean venv built from this
+# pandas is what utils.py imports at module level, so without it the fast lane cannot even
+# COLLECT tests/test_utils.py, test_atrium_document_adapter.py, test_run.py, … The Docker lane
+# never noticed because it also installs setup/requirements.txt; a clean venv built from this
 # file alone — the Tier 2 discipline issue atrium-project#10 mandates — was red before a
-# single test ran. Light wheels, no torch: the fast lane stays fast.
+# single test ran. A light wheel, no torch: the fast lane stays fast.
 pandas>=3.1.1
-scikit-learn>=1.9.1
+# utils.py, service/api.py and service/pdf_render.py import PIL at module level. It came in through
+# matplotlib, which left with the training plots; without it the app does not import in this lane.
+Pillow>=13.0.0
 # Layer D (atrium-project#10, D4): the adapter's schema gate needs a real validator, and the
 # tests that assert its raise-vs-warn policy need the real one rather than the degraded
 # no-op path. Present transitively via openapi-spec-validator today, which is not a

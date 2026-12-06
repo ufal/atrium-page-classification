@@ -11,7 +11,7 @@ upload with a 422 (`service/api.py::_decode_image`) and every later one classifi
 The switches are now `utils.tolerate_scan_quirks()`, which the batch tools call.
 
 Pillow's switches are process-wide, so each case runs in a fresh interpreter. No torch is needed:
-`utils` pulls matplotlib and scikit-learn, which is why the service imports it lazily.
+`utils` pulls numpy and pandas, which is why the service imports it lazily.
 """
 
 import json
@@ -22,8 +22,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("PIL")
-pytest.importorskip("matplotlib")
-pytest.importorskip("sklearn")
+pytest.importorskip("pandas")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -113,11 +112,9 @@ def test_classification_keeps_refusing_truncated_scans():
 
 
 def test_the_batch_entry_points_make_the_call():
-    """run.py and parallel_best.py import utils for the batch path, and must opt in: run.py decodes
-    truncated scans for training and evaluation only, the ensemble engine never."""
-    assert "tolerate_scan_quirks(truncated=bool(args.train or args.eval))" in (REPO_ROOT / "run.py").read_text(
-        encoding="utf-8"
-    )
+    """run.py and parallel_best.py import utils for the batch path, and must opt in: neither decodes
+    a truncated scan, which is an unreadable page, as in the service."""
+    assert "tolerate_scan_quirks(truncated=False)" in (REPO_ROOT / "run.py").read_text(encoding="utf-8")
     assert (REPO_ROOT / "parallel_best.py").read_text(encoding="utf-8").count(
         "tolerate_scan_quirks(truncated=False)"
     ) == 2

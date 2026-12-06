@@ -35,8 +35,7 @@ try:
 except ImportError:
     from inference import manager
 
-# The PDF engine (atrium-project#72 D.1): pypdfium2, called only through this torch-free module,
-# which data_scripts/compare_pdf_rasterisers.py renders with too.
+# The PDF engine (atrium-project#72 D.1): pypdfium2, called only through this torch-free module.
 try:
     from .pdf_render import LOCK as _PDFIUM_LOCK
     from .pdf_render import open_document, render_page, render_scale
@@ -306,11 +305,8 @@ def _check_version(version: str) -> None:
         )
 
 
-#: What opening an upload raises when its bytes are not an image this service can read. ImportError is
-#: there because ultralytics (the optional YOLO backend, in the image) replaces `PIL.Image.open` for the
-#: whole process once imported: on bytes Pillow cannot identify it tries to install and import `pi-heif`,
-#: and without it that ends in an ImportError, which used to make an unreadable upload a 500.
-_UNREADABLE_IMAGE = (UnidentifiedImageError, OSError, SyntaxError, ImportError)
+#: What opening an upload raises when its bytes are not an image this service can read.
+_UNREADABLE_IMAGE = (UnidentifiedImageError, OSError, SyntaxError)
 
 
 def _open_image(content: bytes) -> Image.Image:

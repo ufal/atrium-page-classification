@@ -21,7 +21,6 @@ force-exclude = true
 extend-exclude = [
     "data_samples/",
     "result/",
-    "supplementary/",
     "tests/fixtures/",
     "service/frontend*/"
 ]

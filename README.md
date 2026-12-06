@@ -118,10 +118,10 @@ tool's [workflow page](https://ufal.github.io/atrium-project/workflows/page-clas
   99.75–99.90 % top-3 on about 4,800 held-out pages of the fold it was trained on. The split is by page, so about a
   quarter of those pages come from documents with other pages in training; on pages of unseen documents top-1 is
   93.87–95.60 %. The ensemble has no held-out figure, because its members were trained on different folds
-  ([docs/evaluation/results.md](docs/evaluation/results.md)).
-- **Some pages were not measured.** Born-digital pages, pages unlike the archaeological reports of the training data,
-  and the optional YOLO backend have no held-out figure, so treat their labels as unchecked. The 2025 sweep's 98–99 %
-  were measured mostly on training pages and are not held-out accuracy ([the sweep](docs/evaluation/sweep-2025.md)).
+  ([the evaluation](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md), on the `research` branch).
+- **Some pages were not measured.** Born-digital pages and pages unlike the archaeological reports of the training data
+  have no held-out figure, so treat their labels as unchecked. The 2025 sweep's 98–99 % were measured mostly on
+  training pages and are not held-out accuracy ([the sweep](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/sweep-2025.md)).
   The test suite checks that the code does what it says; it does not measure accuracy.
 - **Neighbouring categories are the hard cases.** `TEXT_T` is most often taken for `TEXT` (recall 87–92 %), and
   `LINE_HW` for `LINE_T`, and one category is given per page. A low top score with a close second marks a page worth a
@@ -144,23 +144,21 @@ tool's [workflow page](https://ufal.github.io/atrium-project/workflows/page-clas
 
 ## Documentation
 
-| For                 | To                                                                      | Read                                                                                                                                                                                     |
-|---------------------|-------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| using it            | see one result at once                                                  | the [Quick start](#quick-start) above                                                                                                                                                    |
-|                     | learn what the eleven labels mean                                       | [docs/reference/categories.md](docs/reference/categories.md)                                                                                                                             |
-|                     | classify your own pages, a folder at a time, and read the result tables | [docs/usage.md](docs/usage.md)                                                                                                                                                           |
-|                     | look up models, flags, outputs, paradata and licences                   | [models](docs/reference/models.md), [flags](docs/reference/cli.md), [outputs](docs/reference/outputs.md), [paradata](docs/reference/paradata.md), [licences](docs/reference/licences.md) |
-|                     | set every option of `setup/config.txt`                                  | [docs/configuration.md](docs/configuration.md)                                                                                                                                           |
-| running the service | deploy and operate it, and read its limits and errors                   | [service/README.md](service/README.md)                                                                                                                                                   |
-|                     | see the API contract                                                    | [service/openapi.json](service/openapi.json)                                                                                                                                             |
-| judging the results | decide how far to rely on them                                          | [Limits and maturity](#limits-and-maturity) above                                                                                                                                        |
-|                     | see what was measured, and on which data                                | [results](docs/evaluation/results.md), [data](docs/evaluation/data.md), [the 2025 sweep](docs/evaluation/sweep-2025.md)                                                                  |
-| changing the code   | understand how a page is classified and how the ensemble runs           | [docs/how-it-works.md](docs/how-it-works.md)                                                                                                                                             |
-|                     | set up, test, release; find the history                                 | [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md) (its Release History is the changelog)                                                                    |
-|                     | read why it is built this way                                           | [docs/decisions/history.md](docs/decisions/history.md)                                                                                                                                   |
-|                     | turn PDFs into an annotated training set                                | [docs/data-preparation.md](docs/data-preparation.md)                                                                                                                                     |
-|                     | train, retrain on the published folds, evaluate                         | [docs/training.md](docs/training.md)                                                                                                                                                     |
-|                     | see what is parked during the pilot (`decide_pages.py`)                 | [docs/reference/cli.md](docs/reference/cli.md#decision-models-on-page-images-decide_pagespy)                                                                                             |
+| For                 | To                                                                      | Read                                                                                                                                                                                                                               |
+|---------------------|-------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| using it            | see one result at once                                                  | the [Quick start](#quick-start) above                                                                                                                                                                                              |
+|                     | learn what the eleven labels mean                                       | [docs/reference/categories.md](docs/reference/categories.md)                                                                                                                                                                       |
+|                     | classify your own pages, a folder at a time, and read the result tables | [docs/usage.md](docs/usage.md)                                                                                                                                                                                                     |
+|                     | look up models, flags, outputs, paradata and licences                   | [models](docs/reference/models.md), [flags](docs/reference/cli.md), [outputs](docs/reference/outputs.md), [paradata](docs/reference/paradata.md), [licences](docs/reference/licences.md)                                           |
+|                     | set every option of `setup/config.txt`                                  | [docs/configuration.md](docs/configuration.md)                                                                                                                                                                                     |
+| running the service | deploy and operate it, and read its limits and errors                   | [service/README.md](service/README.md)                                                                                                                                                                                             |
+|                     | see the API contract                                                    | [service/openapi.json](service/openapi.json)                                                                                                                                                                                       |
+| judging the results | decide how far to rely on them                                          | [Limits and maturity](#limits-and-maturity) above                                                                                                                                                                                  |
+|                     | see what was measured, and on which data                                | on the `research` branch: [results](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md), [data](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/data.md) |
+| changing the code   | understand how a page is classified and how the ensemble runs           | [docs/how-it-works.md](docs/how-it-works.md)                                                                                                                                                                                       |
+|                     | set up, test, release; find the history                                 | [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md) (its Release History is the changelog)                                                                                                              |
+|                     | read why it is built this way                                           | [docs/decisions/history.md](docs/decisions/history.md)                                                                                                                                                                             |
+|                     | train, evaluate, prepare a dataset, try YOLO or the decision models     | the `research` branch ([CONTRIBUTING.md](CONTRIBUTING.md#the-research-branch))                                                                                                                                                     |
 
 Terms used across the tools are explained in the [ATRIUM glossary](https://ufal.github.io/atrium-project/glossary/).
 The documentation follows the ATRIUM
@@ -169,8 +167,8 @@ The documentation follows the ATRIUM
 ## Licence, citation and acknowledgements
 
 The code is MIT ([LICENSE](LICENSE)). The fine-tuned models, the LINDAT training dataset they were trained on and the
-sample pages in [small_data_samples](small_data_samples) are CC BY-NC 4.0, the optional YOLO backend (Ultralytics)
-is AGPL-3.0, and the service renders PDFs with pypdfium2 (Apache-2.0 or BSD-3-Clause). The models are therefore
+sample pages in [small_data_samples](small_data_samples) are CC BY-NC 4.0, and the service renders PDFs with pypdfium2
+(Apache-2.0 or BSD-3-Clause). The models are therefore
 for non-commercial use only: the code's MIT licence does not extend to them. Each component, with its
 licence and where that is stated: [docs/reference/licences.md](docs/reference/licences.md). Each run lists the
 components it used, each with its own licence or terms. No licence of an output is computed: the rights in an output

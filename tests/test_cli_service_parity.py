@@ -32,8 +32,6 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("pypdfium2")
 pytest.importorskip("pandas")
-pytest.importorskip("matplotlib")
-pytest.importorskip("sklearn")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -97,7 +95,7 @@ class _FakeClassifier:
             # As the real loader: an image that cannot be read has no prediction (None).
             try:
                 return _ranked(Image.open(path), len(CATEGORIES))
-            except Exception:  # noqa: BLE001 (ultralytics patches Image.open and raises its own errors)
+            except Exception:  # noqa: BLE001 (any unreadable image)
                 return None
 
         ranked = [ranked_or_none(path) for path in dataloader]
@@ -128,20 +126,14 @@ class _Manager:
 
 @pytest.fixture
 def cli(monkeypatch, tmp_path):
-    """`run.main` with the torch-bound modules replaced: the classifier, the --best engine, YOLO."""
+    """`run.main` with the torch-bound modules replaced: the classifier and the --best engine."""
     fake_classifier = types.ModuleType("classifier")
     fake_classifier.ImageClassifier = _FakeClassifier
-    fake_classifier.average_model_weights = lambda **_: None
-    fake_classifier.split_data_80_10_10 = lambda *a, **k: None
-    fake_classifier.split_data_from_folds = lambda *a, **k: None
     fake_best = types.ModuleType("parallel_best")
     fake_best.run_best_models = lambda **_: None
     fake_best.EnsembleMemberError = type("EnsembleMemberError", (RuntimeError,), {})
-    fake_yolo = types.ModuleType("yolo_classifier")
-    fake_yolo.YOLOClassifier = _FakeClassifier
     monkeypatch.setitem(sys.modules, "classifier", fake_classifier)
     monkeypatch.setitem(sys.modules, "parallel_best", fake_best)
-    monkeypatch.setitem(sys.modules, "yolo_classifier", fake_yolo)
     import utils
 
     monkeypatch.setattr(utils, "tolerate_scan_quirks", lambda **_: None)  # process-wide Pillow switches

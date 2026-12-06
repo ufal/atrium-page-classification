@@ -49,7 +49,7 @@ def doc_id_for_image(filename: Optional[str]) -> Tuple[str, str]:
     Delegates to `utils.doc_id_and_page()`, the one composition of `canonical_doc_id()` and
     this repo's page-suffix split (atrium-project#10, D3), so a service upload and a CLI run
     over the same file land on the same record instead of forking it. Imported lazily
-    because `utils` pulls in matplotlib/sklearn at module level and nothing else here needs
+    because `utils` pulls in numpy and pandas at module level and nothing else here needs
     them.
     """
     from utils import doc_id_and_page

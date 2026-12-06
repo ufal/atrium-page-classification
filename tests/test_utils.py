@@ -8,23 +8,18 @@ Scope
 * directory_scraper  – filesystem traversal
 * doc_id_and_page    – canonical doc_id + page split for a per-page image filename
 * dataframe_results  – prediction → DataFrame conversion (top-1 and top-N)
-* collect_images     – labelled dataset collection from a directory tree
-* confusion_plot     – accuracy reporting and PNG output
 
 No GPU, no trained model, and no network access required.
-The Agg matplotlib backend is activated by conftest.py before this module
-is imported, so no display is needed.
 """
 
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from atrium_document import canonical_doc_id
 
 # Project root is already on sys.path via conftest.py
-from utils import collect_images, confusion_plot, dataframe_results, directory_scraper, doc_id_and_page
+from utils import dataframe_results, directory_scraper, doc_id_and_page
 
 # ── shared fixture data ──────────────────────────────────────────────────────
 ALL_CATEGORIES = [
@@ -160,7 +155,7 @@ class TestDocIdAndPage:
         part of the fix and is worth pinning.
 
         Scoped to the modules that derive a doc_id for the DOCUMENT RECORD.
-        `supplementary/scripts/filtering.py` has its own `parse_stem()` for dataset hygiene —
+        the dataset-hygiene script on the `research` branch has its own `parse_stem()` —
         it never touches a document record, so it is deliberately out of scope here.
         """
         root = Path(__file__).parent.parent
@@ -289,167 +284,3 @@ class TestDataframeResultsRawScores:
         raw = [[0.999999, 0.000001]]
         _, rawdf = dataframe_results(["doc-001.png"], [0], ["A", "B"], top_N=1, raw_scores=raw)
         assert rawdf.iloc[0]["A"] == pytest.approx(1.0, abs=1e-3)
-
-
-# ════════════════════════════════════════════════════════════════════════════
-# collect_images
-# ════════════════════════════════════════════════════════════════════════════
-class TestCollectImages:
-    """collect_images(directory) reads a folder of category sub-directories
-    and returns (file_paths, one-hot_labels, category_names)."""
-
-    # ── helper ────────────────────────────────────────────────────────────
-    @staticmethod
-    def _make_dataset(tmp_path: Path, structure: dict) -> None:
-        """
-        Create category sub-directories with dummy image files.
-
-        structure = {"DRAW": ["img1.png", "img2.png"], "TEXT": ["img3.png"]}
-        """
-        for category, files in structure.items():
-            cat_dir = tmp_path / category
-            cat_dir.mkdir()
-            for fname in files:
-                (cat_dir / fname).touch()
-
-    # ── tests ─────────────────────────────────────────────────────────────
-    def test_categories_returned_in_alphabetical_order(self, tmp_path):
-        self._make_dataset(tmp_path, {"TEXT": ["t.png"], "DRAW": ["d.png"]})
-        _, _, cats = collect_images(str(tmp_path))
-        assert cats == sorted(cats)
-
-    def test_total_file_count_matches_structure(self, tmp_path):
-        self._make_dataset(tmp_path, {"A": ["f1.png", "f2.png"], "B": ["f3.png"]})
-        files, labels, _ = collect_images(str(tmp_path))
-        assert len(files) == 3
-        assert len(labels) == 3
-
-    def test_labels_are_one_hot_vectors(self, tmp_path):
-        self._make_dataset(tmp_path, {"A": ["f1.png"], "B": ["f2.png"], "C": ["f3.png"]})
-        _, labels, _ = collect_images(str(tmp_path))
-        for lbl in labels:
-            assert lbl.sum() == 1.0
-            assert set(lbl.tolist()) == {0.0, 1.0}
-
-    def test_label_length_equals_number_of_categories(self, tmp_path):
-        n_cats = 5
-        structure = {f"cat{i}": ["img.png"] for i in range(n_cats)}
-        self._make_dataset(tmp_path, structure)
-        _, labels, cats = collect_images(str(tmp_path))
-        assert len(cats) == n_cats
-        for lbl in labels:
-            assert len(lbl) == n_cats
-
-    def test_first_alphabetical_category_gets_index_zero(self, tmp_path):
-        """Category 'A' (index 0 after sorting) must have one-hot [1, 0]."""
-        self._make_dataset(tmp_path, {"A": ["img.png"], "B": ["img.png"]})
-        files, labels, cats = collect_images(str(tmp_path))
-        assert cats[0] == "A"
-        # With ordered=True, A/img.png sorts before B/img.png
-        a_label = labels[0]
-        assert a_label.tolist() == [1.0, 0.0]
-
-    def test_return_types_are_lists(self, tmp_path):
-        self._make_dataset(tmp_path, {"CAT": ["img.png"]})
-        files, labels, cats = collect_images(str(tmp_path))
-        assert isinstance(files, list)
-        assert isinstance(labels, list)
-        assert isinstance(cats, list)
-
-    def test_ordered_flag_sorts_files_alphabetically(self, tmp_path):
-        self._make_dataset(tmp_path, {"A": ["z_page.png", "a_page.png", "m_page.png"]})
-        files, _, _ = collect_images(str(tmp_path), ordered=True)
-        assert files == sorted(files)
-
-    def test_two_images_same_category_share_identical_label(self, tmp_path):
-        self._make_dataset(tmp_path, {"ONLY": ["p1.png", "p2.png"]})
-        _, labels, _ = collect_images(str(tmp_path))
-        assert np.array_equal(labels[0], labels[1])
-
-    # ── only directories are categories (skos_strategy V-2 / F2) ─────────────
-    def test_root_level_file_is_not_a_category(self, tmp_path):
-        """A file beside the label folders (the shipped LICENSE) is ignored, not listed as a
-        category -- which used to end in NotADirectoryError on the per-category listing."""
-        self._make_dataset(tmp_path, {"A": ["a.png"], "B": ["b.png"]})
-        (tmp_path / "LICENSE").write_text("licence text")
-        (tmp_path / ".hidden_dir").mkdir()
-        files, labels, cats = collect_images(str(tmp_path))
-        assert cats == ["A", "B"]
-        assert len(files) == 2
-        assert all(len(lbl) == 2 for lbl in labels)
-
-    def test_stray_file_does_not_shift_class_indices(self, tmp_path):
-        """'B_FILE' sorts between A and C; as a category it would push C from index 1 to 2."""
-        self._make_dataset(tmp_path, {"A": ["a.png"], "C": ["c.png"]})
-        (tmp_path / "B_FILE").touch()
-        files, labels, cats = collect_images(str(tmp_path))
-        assert cats == ["A", "C"]
-        by_file = {Path(f).parent.name: lbl.tolist() for f, lbl in zip(files, labels)}
-        assert by_file == {"A": [1.0, 0.0], "C": [0.0, 1.0]}
-
-    def test_shipped_sample_tree_yields_the_declared_categories(self):
-        """small_data_samples/ carries a LICENSE file beside its eleven label folders; the
-        derived class list must be exactly model_registry.CATEGORIES, in training order."""
-        from model_registry import CATEGORIES
-
-        samples = Path(__file__).resolve().parent.parent / "small_data_samples"
-        assert (samples / "LICENSE").is_file()  # the stray file this test is about
-        files, labels, cats = collect_images(str(samples))
-        assert cats == list(CATEGORIES)
-        assert len(files) == len(labels) > 0
-        assert all(len(lbl) == len(CATEGORIES) for lbl in labels)
-
-
-# ════════════════════════════════════════════════════════════════════════════
-# confusion_plot
-# ════════════════════════════════════════════════════════════════════════════
-class TestConfusionPlot:
-    """confusion_plot writes a PNG to {output_dir}/plots/ and prints a
-    classification report.  Tests verify the file is created and that
-    the function handles both top-1 and top-N prediction formats."""
-
-    @staticmethod
-    def _output_dir(tmp_path: Path) -> str:
-        """Create the expected 'plots' sub-directory and return parent as str."""
-        (tmp_path / "plots").mkdir()
-        return str(tmp_path)
-
-    def test_creates_png_for_perfect_predictions(self, tmp_path):
-        cats = ["DRAW", "TEXT"]
-        preds = [0, 1, 0, 1]
-        trues = [0, 1, 0, 1]
-        confusion_plot(preds, trues, cats, "test_model", top_N=1, output_dir=self._output_dir(tmp_path))
-        pngs = list((tmp_path / "plots").glob("*.png"))
-        assert len(pngs) == 1
-
-    def test_creates_png_with_classification_errors(self, tmp_path):
-        cats = ["A", "B", "C"]
-        preds = [0, 1, 2, 0, 1, 2]
-        trues = [0, 1, 1, 0, 2, 2]  # 2 misclassifications
-        confusion_plot(preds, trues, cats, "test_model", top_N=1, output_dir=self._output_dir(tmp_path))
-        pngs = list((tmp_path / "plots").glob("*.png"))
-        assert len(pngs) == 1
-
-    def test_topn_format_handled_correctly(self, tmp_path):
-        """top_N=2: predictions are list[tuple[int, float]], true class inside
-        the top-2 candidates should count as correct."""
-        cats = ["A", "B"]
-        # each prediction: [(best_idx, score), (second_idx, score)]
-        preds = [
-            [(0, 0.9), (1, 0.1)],  # true=0, top-1 correct
-            [(1, 0.8), (0, 0.2)],  # true=1, top-1 correct
-            [(0, 0.55), (1, 0.45)],
-        ]  # true=1, top-1 wrong but top-2 correct
-        trues = [0, 1, 1]
-        confusion_plot(preds, trues, cats, "test_model", top_N=2, output_dir=self._output_dir(tmp_path))
-        pngs = list((tmp_path / "plots").glob("*.png"))
-        assert len(pngs) == 1
-
-    def test_png_filename_embeds_model_name_and_topn(self, tmp_path):
-        cats = ["X", "Y"]
-        confusion_plot([0, 1], [0, 1], cats, "mymodel_v43", top_N=1, output_dir=self._output_dir(tmp_path))
-        pngs = list((tmp_path / "plots").glob("*.png"))
-        assert len(pngs) == 1
-        fname = pngs[0].name
-        assert "mymodel_v43" in fname
-        assert "TOP-1" in fname
