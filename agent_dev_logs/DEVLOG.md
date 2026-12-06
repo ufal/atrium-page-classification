@@ -7,7 +7,7 @@
 > Since: **v1.13.0-beta** (11-06, the Galaxy entry point) · **v1.14.2-beta** (11-08, atrium-project#10's fixes) · **v2.0.0-beta** (2026-11-28, `9d5f4b8`: record 2.0,
 > atrium-project#84's decisions; immutable, with `images.json`); v1.14.0-beta and v1.14.1-beta were tagged,
 > not released. `test` = `vit` (the default branch) = the tag; `master` is `1e80e7a`. Hub workflows pinned to
-> `ff0a8ea` (`v1`). Latest entry: 2026-12-04 (the research split: experiments leave `test`, not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> `ff0a8ea` (`v1`). Latest entry: 2026-12-06 (the research split's pull request: the hub's record schema, Pillow; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1370,4 +1370,18 @@ Documentation only; no code, test or configuration change.
 * **Branch:** `research` is cut from `test` before this pull request merges; afterwards it records the merge with
   `git merge -s ours origin/test`, so later syncs from `test` keep the moved parts. Nothing on `research` is merged
   into `test`.
+* **Not pushed.**
+
+## 2026-12-06 — the research split's pull request (#89): the record schema of the hub's `0ba471d`; Pillow in the light lane
+
+* **Found:** #89 moves the hub pin to `0ba471d` and re-vendors `atrium_document.schema.json`, `atrium_rocrate.py` and
+  `tests/test_atrium_rocrate.py` (atrium-project#104: the further vocabulary terms of a line,
+  `additional_categories` and `additional_category_ids`; atrium-keyword-extract#2), but `service/openapi.json` was not
+  re-exported: `build / test` and the API image's smoke failed on the stale spec. The meta-contract lane installs
+  `setup/requirements-test.txt` alone, and that lost Pillow with `matplotlib`, so the app did not import there.
+* **Changed:** `service/openapi.json` re-exported; `setup/requirements-test.txt` declares `Pillow>=13.0.0`; the
+  CONTRIBUTING `v2.1.0-beta` row says the record schema accepts the further terms and that the images drop `libgl1`
+  and `libglib2.0-0`.
+* **Checks:** the meta-contract lane: 56 passed. The test lane (torch, `setup/requirements.txt`,
+  `setup/requirements-test.txt`, `service/requirements.txt`): 660 passed, 3 skipped (`max-skips` 3), coverage 76 %.
 * **Not pushed.**

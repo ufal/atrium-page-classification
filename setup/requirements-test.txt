@@ -14,6 +14,9 @@ openapi-spec-validator
 # file alone — the Tier 2 discipline issue atrium-project#10 mandates — was red before a
 # single test ran. A light wheel, no torch: the fast lane stays fast.
 pandas>=3.1.1
+# utils.py, service/api.py and service/pdf_render.py import PIL at module level. It came in through
+# matplotlib, which left with the training plots; without it the app does not import in this lane.
+Pillow>=13.0.0
 # Layer D (atrium-project#10, D4): the adapter's schema gate needs a real validator, and the
 # tests that assert its raise-vs-warn policy need the real one rather than the degraded
 # no-op path. Present transitively via openapi-spec-validator today, which is not a
