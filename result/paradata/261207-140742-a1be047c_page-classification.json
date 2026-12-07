@@ -1,34 +1,37 @@
 {
   "schema_version": "3.0",
   "program": "page-classification",
-  "tool_version": "v2.0.0-beta",
+  "tool_version": "v2.0.2-beta",
   "repository": "https://github.com/ufal/atrium-page-classification",
-  "runner_ref": "f45743069b18c5e4c9ff221b85943517c6bf3cec",
+  "runner_ref": "e08acc93627457cb2402898e3396e00495148e5e",
   "docker_image": "",
   "python_version": "3.11.4 (main, Jul 26 2023, 14:53:35) [GCC 11.3.0]",
-  "run_id": "261128-110334",
-  "run_uuid": "urn:uuid:892f9759-c907-4dd7-8d55-748241d8e4ac",
+  "run_id": "261207-140742",
+  "run_uuid": "urn:uuid:a1be047c-7054-4d61-a3de-8cd633d7a1f6",
   "run_agent": "",
   "action_status": "completed",
-  "start_time": "2026-11-28T11:03:34.100968+00:00",
-  "end_time": "2026-11-28T11:04:22.827342+00:00",
-  "duration_seconds": 48.726,
+  "start_time": "2026-12-07T14:07:42.359235+00:00",
+  "end_time": "2026-12-07T14:09:19.775451+00:00",
+  "duration_seconds": 97.416,
   "config": {
-    "model_path": "model_v44",
-    "revision": "v4.4",
-    "base_model": "timm/regnety_160.swag_ft_in1k",
+    "model_path": "model",
+    "revision": "v1.4,v2.4,v3.4,v4.4,v5.4",
+    "base_model": "timm/tf_efficientnetv2_m.in21k_ft_in1k,google/vit-base-patch16-224,google/vit-base-patch16-384,timm/regnety_160.swag_ft_in1k,google/vit-large-patch16-384",
     "top_n": 3,
     "batch_size": "16",
     "file_format": "png",
     "mode": "directory",
     "raw_output": "False",
-    "best_models": "False",
-    "parallel_best": "False",
-    "yolo": "False"
+    "best_models": "True",
+    "parallel_best": "False"
   },
   "parameters": {
     "revisions": [
-      "v4.4"
+      "v1.4",
+      "v2.4",
+      "v3.4",
+      "v4.4",
+      "v5.4"
     ],
     "page_selection": {
       "rule": "all",
@@ -1184,8 +1187,38 @@
   ],
   "outputs": [
     {
-      "name": "20261128-1203_model_v44_TOP-3.csv",
-      "sha512": "8f567bef2f9600366ed7769fcade2c58176dddb5184126e3d1f2709b05496bb09826a7b1a565ca7512e6e2b445913eec3506a94f0e3b7799d0f8238597e407ef",
+      "name": "20261207-1507_BEST_5_models_AVG_TOP-3.csv",
+      "sha512": "c44930168678a4aecd5e374b014b09c53e282d62e4e3077326c10d0814d7cc693a8e058add2275ab59dd812d25a0f3783d64d1be781f29c271a291a58ba6e3ed",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_BEST_5_models_TOP-1.csv",
+      "sha512": "d38d07f43b071418510ba5ed89d46b5ad4c5a1ddd56dcf28424574f3049b6c7c637522b0ff5a7f2b1c32df2876da1c292425c3df62e9cb5a6c8d8f953c574117",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_v14_TOP-3.csv",
+      "sha512": "f50bda21b432205fd742125ac15d62fc6b1eafb245686fa234efd2c1fb94db4676c161642794847393b64425ce12626655833045f76ca636ab6fd3253746c0e5",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_v24_TOP-3.csv",
+      "sha512": "ea43ccce025b4aa4540e9b662877462fed09353406405d335f22f421dd73094d68eed25d4a4d479b4bc91b3d11c4be111e1c4a62cfb82d4e783c4cc968bbcef7",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_v34_TOP-3.csv",
+      "sha512": "85d015e2f469bbde39d32cb05728c96068d806c59229f92c9313e2d6b528f2fa8c0a52f6eeb3254c43402723a71188944cdd66fe564165e9a9a5f9e8b24a0b82",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_v44_TOP-3.csv",
+      "sha512": "cb42749e7c34c3026d191a91757a6ee0f436f4ce29a7c55bb42640dffc86b4d13c8fb0f26cb26fe41a4eff0dc1b40c5379e3304c13c940722ad936824d22bb34",
+      "stored": false
+    },
+    {
+      "name": "20261207-1507_v54_TOP-3.csv",
+      "sha512": "e33374f777fb853f06a19d0546c22d397e49e93efbb9bef177650eaa6ddfac476e5a895056704327dec9d245474ddbd04f45fc6894849cdd74c84ad6ca7cdd5a",
       "stored": false
     }
   ],
@@ -1198,15 +1231,13 @@
   ],
   "statistics": {
     "input_files_total": 229,
-    "successfully_processed": 229,
+    "successfully_processed": 1146,
     "skipped_files": 0,
     "output_counts_by_type": {
-      "csv": 229,
-      "png": 0
+      "csv": 1146
     },
     "performance_per_minute": {
-      "csv": 281.9828,
-      "png": 0.0
+      "csv": 705.8373
     }
   },
   "skipped_files_detail": [],
