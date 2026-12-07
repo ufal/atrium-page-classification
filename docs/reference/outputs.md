@@ -63,7 +63,7 @@ probabilities where the clear ones have zeros.
 - **CLASS-1-vM.4**: the top-1 class predicted by model `vM.4` (`M` = 1…5), one column per model.
 
 **Averaged result**, `{stamp}_BEST_5_models_AVG_TOP-{N}.csv`, laid out like the example
-[BEST_5_models_AVG_TOP-3.csv](../../result/tables/20261128-1204_BEST_5_models_AVG_TOP-3.csv):
+[BEST_5_models_AVG_TOP-3.csv](../../result/tables/20261207-1507_BEST_5_models_AVG_TOP-3.csv):
 
 - **FILE**: the name of the file (document).
 - **PAGE**: the number of the page.
@@ -96,7 +96,7 @@ Process Run Crate 0.5) as a separate step with its own command line (`--document
 
 What the stored tables are is in [result/README.md](../../result/README.md): the ensemble on the sample pages
 ([small_data_samples](../../small_data_samples), no annotation), a demonstration of the format. The votes
-[BEST_5_models_TOP-1.csv](../../result/tables/20261128-1204_BEST_5_models_TOP-1.csv) and the averaged result
-[BEST_5_models_AVG_TOP-3.csv](../../result/tables/20261128-1204_BEST_5_models_AVG_TOP-3.csv), with each member's own
-table, such as [v44_TOP-3.csv](../../result/tables/20261128-1204_v44_TOP-3.csv). The evaluation tables (the `vX.4`
+[BEST_5_models_TOP-1.csv](../../result/tables/20261207-1507_BEST_5_models_TOP-1.csv) and the averaged result
+[BEST_5_models_AVG_TOP-3.csv](../../result/tables/20261207-1507_BEST_5_models_AVG_TOP-3.csv), with each member's own
+table, such as [v44_TOP-3.csv](../../result/tables/20261207-1507_v44_TOP-3.csv). The evaluation tables (the `vX.4`
 folds, the 5,449-page set, the 2025-07 `vX.2` files) are there too; what they measure is on the `research` branch.
