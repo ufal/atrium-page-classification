@@ -99,4 +99,4 @@ What the stored tables are is in [result/README.md](../../result/README.md): the
 [BEST_5_models_TOP-1.csv](../../result/tables/20261128-1204_BEST_5_models_TOP-1.csv) and the averaged result
 [BEST_5_models_AVG_TOP-3.csv](../../result/tables/20261128-1204_BEST_5_models_AVG_TOP-3.csv), with each member's own
 table, such as [v44_TOP-3.csv](../../result/tables/20261128-1204_v44_TOP-3.csv). The evaluation tables (the `vX.4`
-folds, the 5,449-page set, the 2025-07 `vX.2` files) are on the `research` branch.
+folds, the 5,449-page set, the 2025-07 `vX.2` files) are there too; what they measure is on the `research` branch.
