@@ -29,10 +29,10 @@ Four pieces:
   deliberately **not** a ``ValueError``, so an ``except ValueError`` that turns bad
   input into a 422 cannot swallow it.
 * :class:`LimitNotes` — the per-request record of every limit that shaped a result
-  without refusing it (a sampled language window, a trimmed prompt, a split page). It is
-  passed down the call chain explicitly (a context variable would not cross
-  ``run_in_executor`` or a subprocess), written into the paradata as ``limits_applied``
-  and echoed in the service response.
+  without refusing it (a sampled language window, a prompt's vocabulary chosen to fit its
+  budget, a split page). It is passed down the call chain explicitly (a context variable
+  would not cross ``run_in_executor`` or a subprocess), written into the paradata as
+  ``limits_applied`` and echoed in the service response.
 
 No example in this file names a variable literally: ``tests/test_env_contract.py`` reads
 source text, and would count one as a variable this module reads in all five repos.
@@ -54,11 +54,14 @@ Number = Union[int, float]
 #: What a limit did to a result that it shaped without refusing it. Published in the
 #: paradata and in every response, so a value here is never renamed or removed.
 #:
-#: * ``sampled`` — a decision was made on a part of the input (a language-id window).
+#: * ``sampled`` — an explicit, documented selection of what a decision or a prompt sees,
+#:   while the document's own content is processed in full: a language-id window; the
+#:   vocabulary terms or glossary entries chosen to fit a prompt's budget; the parts of an
+#:   upload a reader leaves out by design (an attachment, a non-text archive member).
 #: * ``split``   — the input was processed in full, in pieces, and the pieces shaped the
 #:   result (wrapped lines, a page chunked for the reading-order model).
-#: * ``trimmed`` — a prompt, a list or an embedding window was cut (vocabulary terms left
-#:   out of a prompt, the top-N entities kept).
+#: * ``trimmed`` — the document's own content or its result was cut: a line scored on its
+#:   start only, an embedding window over the text, the top-N entities kept.
 #: * ``skipped`` — a unit of the input got no result (a segment left untranslated after
 #:   the retries ran out, a line whose reply was cut).
 #: * ``stopped`` — processing ended early (too many consecutive errors).

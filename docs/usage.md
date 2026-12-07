@@ -27,9 +27,8 @@ On this page:
 
 - **Python 3.11**, the version the container images and CI use across the ATRIUM repositories. `numpy` is pinned
   below 2.5, because 2.5 requires Python 3.12.
-- **A machine.** The minimum is a CPU with a decent (above average) amount of memory: prediction is slow, training
-  and evaluation very slow. For fast prediction, and relatively fast training and evaluation, add an Nvidia GPU with
-  [CUDA](https://developer.nvidia.com/cuda-python) support.
+- **A machine.** The minimum is a CPU with a decent (above average) amount of memory, on which prediction is slow. For
+  fast prediction, add an Nvidia GPU with [CUDA](https://developer.nvidia.com/cuda-python) support.
 - **Disk:** up to 1 GB for the model files and checkpoints, and up to 7 GB for the Python libraries (PyTorch and its
   dependencies).
 
@@ -47,8 +46,7 @@ python3 run.py -h                                        # a description of ever
 
 There is no `pip install .`: the repository ships no `pyproject.toml` and no console script, and every command is
 `python3 run.py` from the repository root, with the virtual environment active. PyTorch's CUDA support comes with
-the requirements; whether a GPU is present is checked on first use and again before each model is initialised (for
-training, evaluation or prediction).
+the requirements; whether a GPU is present is checked on first use and again before each model is initialised.
 
 > [!WARNING]
 > **`transformers` stays on 4.x.** On `transformers` 5.x, model construction moves to the `meta` device inside
@@ -152,7 +150,6 @@ After a download the checkout looks like this. `model/` and `checkpoint/` are gi
 when the pipeline first runs; `result/` holds the committed tables and samples, and a local run adds its own files
 beside them ([result/README.md](../result/README.md)). Under Docker they are volumes, so data and models persist
 between runs.
-`model_output/` appears only after training:
 
 ```text
 atrium-page-classification
@@ -169,27 +166,14 @@ atrium-page-classification
 │   └── .locs
 │       └── models--google--vit-base-patch16-224
 ├── data_scripts
-│   ├── windows
-│   │   ├── move_single.bat
-│   │   ├── pdf2png.bat
-│   │   └── sort.bat
-│   └── unix
-│       ├── move_single.sh
-│       ├── pdf2png.sh
-│       └── sort.sh
+│   └── pdf_rasteriser_comparison.md
 ├── result
-│   ├── plots
-│   │   ├── date-time_<#samples>_model_<revision>_conf_mat_TOP-<top_N>.png
+│   ├── paradata
 │   │   └── ...
-│   ├── tables
-│   │   ├── date-time_model_<revision>_TOP-<top_N>.csv
-│   │   ├── date-time_model_<revision>_RAW.csv
-│   │   ├── date-time_<#samples>_model_<revision>_TOP-<top_N>_EVAL.csv
-│   │   ├── date-time_<#samples>_model_<revision>_EVAL_RAW.csv
-│   │   ├── date-time_BEST_<#models>_models_TOP-<top_N>.csv
-│   │   └── ...
-│   └── stats
-│       ├── date-time_model_<revision>_FOLD_<n>_DATASETS.txt
+│   └── tables
+│       ├── date-time_model_<revision>_TOP-<top_N>.csv
+│       ├── date-time_model_<revision>_RAW.csv
+│       ├── date-time_BEST_<#models>_models_TOP-<top_N>.csv
 │       └── ...
 ├── setup
 │   ├── config.txt
@@ -201,9 +185,6 @@ atrium-page-classification
 │   ├── DRAW
 │   ├── DRAW_L
 │   └── ...
-├── supplementary
-│   ├── figures
-│   └── scripts
 ├── run.py
 ├── classifier.py
 ├── utils.py
@@ -218,18 +199,9 @@ Every output file and its columns: [reference/outputs.md](reference/outputs.md).
 The classifier reads **page images**, one file per page, and **PDFs**. A PDF given with `-f`, or found by `-d` when
 `-ff` names `pdf`, is rendered page by page with the service's renderer (pypdfium2, at `PDF_RENDER_DPI`, 300 dpi). The
 command line and `POST /predict_document` therefore see the same pixels, and `--pages 1,3,5-7` classifies a selection.
-A file is taken as a PDF by its content, whatever its name. You can also split the PDFs into files first, with the
-bundled converter. It renders every page at 300 dpi with poppler's `pdftoppm`, in parallel, into one sub-folder per
-PDF:
-
-```bash
-data_scripts/unix/pdf2png.sh --dir /data/pdfs --output /data/pages      # the PDFs are kept
-data_scripts/unix/pdf2png.sh --dir /data/pdfs --format jpg --dpi 200    # other options
-```
-
-`data_scripts/windows/pdf2png.bat` does the same with ImageMagick and Ghostscript, one file at a time. Neither the
-command line nor the HTTP service needs them for classification. The converters, and how to turn the pages
-into a training set: [data-preparation.md](data-preparation.md).
+A file is taken as a PDF by its content, whatever its name. Splitting the PDFs into page images first is not needed; the
+converters used to build the training pages, and how the pages became a training set, are on the `research` branch
+([data_scripts](https://github.com/ufal/atrium-page-classification/tree/research/data_scripts)).
 
 ### Name the page images
 
@@ -324,8 +296,7 @@ report_2021,3,TEXT,TEXT_T,DRAW,0.521,0.468,0.011
 look. `--raw` adds a table with one probability column per category, convenient for review because an ambiguous page
 spreads its probability over several columns. With `--best` the run also writes each model's top-1 vote, so
 disagreement between the five is visible page by page. Real tables from this repository's runs are listed in
-[reference/outputs.md](reference/outputs.md#example-tables-in-this-repository); the confusion matrices that `--eval`
-draws are explained in [evaluation/results.md](evaluation/results.md#reading-a-confusion-matrix).
+[reference/outputs.md](reference/outputs.md#example-tables-in-this-repository).
 
 When a record is requested, the same top-1 lands in the document record: `page_categories` maps each page to its
 label, and `pages[].category` and `pages[].category_confidence` carry the label and `SCORE-1`.
@@ -348,43 +319,10 @@ The averaging is a mean of the models' probabilities, not a majority vote. Confi
 uncertain ones, and a page on which all five agree with certainty scores `1.0`
 ([how-it-works.md](how-it-works.md#one-model-or-five)).
 
-The wide `BEST_5_models_TOP-1.csv` is byte-compatible with
-[averaging.py](../supplementary/scripts/averaging.py), which re-averages tables by hand. It is not a required step.
-Reach for it instead of `--best` when:
-
-* you already have saved per-model tables and want to combine them again without re-running inference
-  (`--best --save-intermediates` writes those per-model files);
-* you want to ensemble another set of models or runs than the default five, or recompute with a different `top_N`.
-
-```bash
-# combine saved per-model results into a Top-3 summary
-python3 supplementary/scripts/averaging.py --files "result/tables/*_TOP-3.csv" --top_n 3 --output ensemble_results.csv
-# re-average a wide votes file (a majority vote when it holds no scores)
-python3 supplementary/scripts/averaging.py --files result/tables/20261128-1204_BEST_5_models_TOP-1.csv -n 1
-```
-
-`--keep-zeros` keeps null scores and `--no-normalize` turns off the hyphen-to-underscore normalisation of file names;
-see `python3 supplementary/scripts/averaging.py --help`. The repository ships examples: the wide
-[BEST_5_models_TOP-1.csv](../result/tables/20261128-1204_BEST_5_models_TOP-1.csv) and the averaged
-[ARUB_averaged_SHORT.csv](../result/ARUB_averaged_SHORT.csv) and
-[ARUP_averaged_SHORT.csv](../result/ARUP_averaged_SHORT.csv).
-The wide table holds the `vX.4` models' top-1 votes on the 229 sample pages; the two averaged tables come from the
-`vX.3` generation with a Top-3 setting, and each holds about one thousandth of its collection's results.
-
-Two more scripts take result tables apart:
-
-* **Per-document tables:** split any result table into one CSV per document; the script expects the file name in
-  the first column:
-
-  ```bash
-  python3 supplementary/scripts/per_doc_split.py -i result_table.csv -o /path/to/output_dir
-  ```
-
-* **Scores across runs:** compute accuracy over several saved evaluation tables in a folder:
-
-  ```bash
-  supplementary/scripts/result_analysis.sh result/tables/ --pattern "*_TOP-1_EVAL.csv"
-  ```
+The scripts that re-average saved tables by hand, split a table per document or score evaluation tables across runs are
+on the `research` branch
+([supplementary/scripts](https://github.com/ufal/atrium-page-classification/tree/research/supplementary/scripts));
+`--best --save-intermediates` keeps each model's own table for them.
 
 ## Write a document record
 
@@ -534,24 +472,24 @@ JPEG, a TIFF, a transparent PNG, a truncated JPEG and a three-page PDF. It ran o
 3 and 11, and the PDF whole and as `2-3`, `3`, `1,3` and the past-the-end `4`. The categories, the scores (to the
 table's three decimals) and the record were the same in every case but the truncated JPEG (see the table).
 
-| Input or setting                 | Command line (`run.py`)                                                                                                              | Service                                                | Same?                                                                                                                                                              |
-|----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| A page image                     | `-f page.png`; any format Pillow reads                                                                                               | `POST /predict_image`; recognised by content           | the same                                                                                                                                                           |
-| A PDF, a page selection          | `-f report.pdf --pages 1-3`; `-d` with `-ff …,pdf`                                                                                   | `POST /predict_document`, `pages=1-3`                  | the same                                                                                                                                                           |
-| A selection past the last page   | exit 2, `--pages: …`                                                                                                                 | 422, `pages: …`                                        | the same                                                                                                                                                           |
-| The model                        | the ensemble when no `-rev`, `-m` or `--yolo` is given; `-rev` (`main` included) or `-m` for one model; `-b`, `--models-dir`, `--hf` | `version`, else `all`; `main` is refused (422)         | the same default (atrium-project#84); name the model to compare one; the CLI also runs local checkpoints                                                           |
-| The ensemble                     | the default for classification; `--best` names it; `--hf` fetches the members a models folder lacks                                  | `version=all`                                          | the same average; a failing member fails the run on both (exit 1, failed paradata; 500)                                                                            |
-| Each model's own top-N           | `--best --save-intermediates` (one CSV per model)                                                                                    | `per_model=true`                                       | the same                                                                                                                                                           |
-| All eleven scores                | `--raw` (also with `-f` on one image)                                                                                                | `topn=11`                                              | the same scores                                                                                                                                                    |
-| Scores                           | the tables round to three decimals                                                                                                   | unrounded                                              | differs: a table is for reading                                                                                                                                    |
-| A record to add to, a new record | `--document-json`, `--document-json-out`                                                                                             | `document_json`, `document_json_out=true`              | the same record; `category_confidence` to three decimals on both                                                                                                   |
-| The record's link to its table   | none (record schema 2.0 holds no run data)                                                                                           | none                                                   | the same                                                                                                                                                           |
-| Ownership and schema problems    | warnings; `--strict-document-json` makes them errors                                                                                 | warnings                                               | differs: strictness is for a pipeline step                                                                                                                         |
-| A truncated scan                 | classification: an unreadable page; training and evaluation decode it, its missing part grey                                         | 422, the upload is not a readable image                | the same when classifying (atrium-project#84); the training collections keep their old scans                                                                       |
-| A very large image               | up to 4.22 G pixels (`tolerate_scan_quirks`)                                                                                         | `MAX_IMAGE_PIXELS`, 413                                | differs: the service bounds a request                                                                                                                              |
-| A page no reader opens           | logged as skipped; its document gets no record and the run exits 1, its paradata `failed`; `-f` stops with an error                  | the request fails (422 for the upload, 500 for a page) | the same: a document with a page that cannot be read is not a result (D13)                                                                                         |
-| How much per run                 | a file, a folder or a tree; training and evaluation                                                                                  | one file per request, `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` | differs: the service is stateless                                                                                                                                  |
-| Paradata                         | a file in `<results>/paradata/`                                                                                                      | the answer's `paradata`, a `CreateAction`              | the same `parameters` (`revisions`, `pages`, `page_selection`) and the settings `revision`, `top_n`; a file on the command line, the answer's field on the service |
+| Input or setting                 | Command line (`run.py`)                                                                                                    | Service                                                | Same?                                                                                                                                                              |
+|----------------------------------|----------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| A page image                     | `-f page.png`; any format Pillow reads                                                                                     | `POST /predict_image`; recognised by content           | the same                                                                                                                                                           |
+| A PDF, a page selection          | `-f report.pdf --pages 1-3`; `-d` with `-ff …,pdf`                                                                         | `POST /predict_document`, `pages=1-3`                  | the same                                                                                                                                                           |
+| A selection past the last page   | exit 2, `--pages: …`                                                                                                       | 422, `pages: …`                                        | the same                                                                                                                                                           |
+| The model                        | the ensemble when no `-rev` or `-m` is given; `-rev` (`main` included) or `-m` for one model; `-b`, `--models-dir`, `--hf` | `version`, else `all`; `main` is refused (422)         | the same default (atrium-project#84); name the model to compare one; the CLI also runs local checkpoints                                                           |
+| The ensemble                     | the default for classification; `--best` names it; `--hf` fetches the members a models folder lacks                        | `version=all`                                          | the same average; a failing member fails the run on both (exit 1, failed paradata; 500)                                                                            |
+| Each model's own top-N           | `--best --save-intermediates` (one CSV per model)                                                                          | `per_model=true`                                       | the same                                                                                                                                                           |
+| All eleven scores                | `--raw` (also with `-f` on one image)                                                                                      | `topn=11`                                              | the same scores                                                                                                                                                    |
+| Scores                           | the tables round to three decimals                                                                                         | unrounded                                              | differs: a table is for reading                                                                                                                                    |
+| A record to add to, a new record | `--document-json`, `--document-json-out`                                                                                   | `document_json`, `document_json_out=true`              | the same record; `category_confidence` to three decimals on both                                                                                                   |
+| The record's link to its table   | none (record schema 2.0 holds no run data)                                                                                 | none                                                   | the same                                                                                                                                                           |
+| Ownership and schema problems    | warnings; `--strict-document-json` makes them errors                                                                       | warnings                                               | differs: strictness is for a pipeline step                                                                                                                         |
+| A truncated scan                 | an unreadable page                                                                                                         | 422, the upload is not a readable image                | the same when classifying (atrium-project#84); the training collections keep their old scans                                                                       |
+| A very large image               | up to 4.22 G pixels (`tolerate_scan_quirks`)                                                                               | `MAX_IMAGE_PIXELS`, 413                                | differs: the service bounds a request                                                                                                                              |
+| A page no reader opens           | logged as skipped; its document gets no record and the run exits 1, its paradata `failed`; `-f` stops with an error        | the request fails (422 for the upload, 500 for a page) | the same: a document with a page that cannot be read is not a result (D13)                                                                                         |
+| How much per run                 | a file, a folder or a tree                                                                                                 | one file per request, `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` | differs: the service is stateless                                                                                                                                  |
+| Paradata                         | a file in `<results>/paradata/`                                                                                            | the answer's `paradata`, a `CreateAction`              | the same `parameters` (`revisions`, `pages`, `page_selection`) and the settings `revision`, `top_n`; a file on the command line, the answer's field on the service |
 
 ## Troubleshooting
 

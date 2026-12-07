@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM Page Classification API",
     "description": "API for classifying historical document page images.",
-    "version": "2.0.1-beta",
+    "version": "2.0.2-beta",
     "x-atrium-service": "atrium-page-classification"
   },
   "paths": {
@@ -875,7 +875,7 @@
                     },
                     "teater_category": {
                       "type": "string",
-                      "description": "Single most relevant TEATER/AMCR vocabulary category: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme."
+                      "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2)."
                     },
                     "teater_category_ids": {
                       "type": "array",
@@ -899,10 +899,47 @@
                         }
                       }
                     },
+                    "additional_categories": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "uniqueItems": true,
+                      "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Empty when no other term applies and on a meta-text line; never `teater_category` again. Written by keyword-extract (`TERMS_PER_LINE`, 3 by default, at most 5 terms in all; keyword-extract#2).",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additional_category_ids": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "description": "The records behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`.",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "id"
+                          ],
+                          "additionalProperties": true,
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "`amcr` or `teater`."
+                            },
+                            "id": {
+                              "type": "string",
+                              "description": "The record's id in its source (`HES-…` for AMCR)."
+                            }
+                          }
+                        }
+                      }
+                    },
                     "confidence_score": {
                       "type": "number",
                       "minimum": 0,
-                      "maximum": 1
+                      "maximum": 1,
+                      "description": "The model's confidence in `teater_category`; the further terms carry none of their own."
                     },
                     "citation": {
                       "type": "string",
@@ -2239,6 +2276,6 @@
   },
   "x-atrium-record-schema": {
     "schema_version": "2.0",
-    "sha256": "8affc88a1d968c6dd7ad3215ce4ce79a1d0c4a7a97c8bbb2f41b319e2b7ba673"
+    "sha256": "eb9fc2cce33852ea4cc7fe1736d765b631356b7fa42a887e2a25ed2a8fc60ce9"
   }
 }

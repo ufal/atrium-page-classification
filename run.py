@@ -14,26 +14,13 @@ from atrium_paradata import FAILED, ParadataLogger, name_only
 from model_registry import CATEGORIES as def_categ
 
 # [NEW] Import from central model registry
-from model_registry import REVISION_BEST_FOLDS, REVISION_BEST_MODELS, REVISION_TO_BASE_MODEL, resolve_base_model
+from model_registry import REVISION_BEST_MODELS, REVISION_TO_BASE_MODEL, resolve_base_model
 from page_inputs import PDF_FORMAT, is_pdf, parse_formats, pdf_page_keys, remap_pages, render_pdf, scrape
 
-# [Phase 1 / G1] Heavy third-party imports (numpy, pandas, sklearn, and the
-# torch chain via classifier/parallel_best/utils/yolo_classifier) are deferred
+# [Phase 1 / G1] Heavy third-party imports (numpy, pandas and the torch chain
+# via classifier/parallel_best/utils) are deferred
 # into main() so that `import run` stays cheap and dependency-free for CLI
 # validation and in-process unit tests.
-
-
-def resolve_fold_column(revision, explicit):
-    """Resolve which folds-CSV column to use: an explicit --fold_column wins, otherwise the
-    per-revision default from REVISION_BEST_FOLDS (issue #15). Raises if neither is available."""
-    fold_column = explicit or REVISION_BEST_FOLDS.get(revision)
-    if not fold_column:
-        raise ValueError(
-            f"No fold column available for revision '{revision}'. "
-            f"Pass --fold_column explicitly or add the revision to REVISION_BEST_FOLDS "
-            f"(known: {list(REVISION_BEST_FOLDS.keys())})."
-        )
-    return fold_column
 
 
 def resolve_revision_base(revision, requested):
@@ -80,12 +67,8 @@ def build_parser(config):
     config_format = config.get("SETUP", "files_format")
     raw = config.getboolean("SETUP", "raw")
     inner = config.getboolean("SETUP", "inner")
-    Training = config.getboolean("TRAIN", "Training")
-    Testing = config.getboolean("TRAIN", "Testing")
     HF = config.getboolean("HF", "use_hf")
     hf_version = config.get("HF", "revision")
-    cross_runs = config.getint("TRAIN", "cross_runs")
-    config_folds_csv = config.get("TRAIN", "folds_csv", fallback="").strip()
 
     config_document_json = config.get("DOCUMENT", "document_json", fallback="").strip()
     config_document_json_out = config.get("DOCUMENT", "document_json_out", fallback="").strip()
@@ -96,7 +79,7 @@ def build_parser(config):
     model_dir = config.get("OUTPUT", "FOLDER_MODELS")
     config_model_path = f"{model_dir}/model_{hf_version.replace('.', '')}"
 
-    parser = argparse.ArgumentParser(description="Page sorter based on ViT / YOLO-cls")
+    parser = argparse.ArgumentParser(description="Page sorter based on ViT")
     parser.add_argument(
         "-f",
         "--file",
@@ -161,18 +144,6 @@ def build_parser(config):
         help="Process nested folders of the given directory (use --no-inner to disable)",
     )
     parser.add_argument(
-        "--train",
-        default=Training,
-        action=argparse.BooleanOptionalAction,
-        help="Training model (use --no-train to disable a config default)",
-    )
-    parser.add_argument(
-        "--eval",
-        default=Testing,
-        action=argparse.BooleanOptionalAction,
-        help="Evaluating model (use --no-eval to disable a config default)",
-    )
-    parser.add_argument(
         "--hf",
         default=HF,
         action=argparse.BooleanOptionalAction,
@@ -207,57 +178,7 @@ def build_parser(config):
         help="Save the individual Top-N CSVs for each model during a --best run.",
     )
 
-    parser.add_argument("--average", help="Averaging existing fold models", action="store_true")
-    parser.add_argument(
-        "-ap",
-        "--average_pattern",
-        type=str,
-        default=None,
-        help="Pattern for models weights to average (e.g., 'model_v4')",
-    )
-    parser.add_argument(
-        "--yolo",
-        help="Use YOLO-cls model instead of ViT/CNN (overrides --base and --revision; use --no-yolo to disable)",
-        action=argparse.BooleanOptionalAction,
-        default=config.getboolean("YOLO", "use_yolo", fallback=False),
-    )
-    parser.add_argument(
-        "--yolo_base",
-        type=str,
-        default=config.get("YOLO", "yolo_base", fallback="yolov8s-cls.pt"),
-        help="YOLO base weights identifier (short tag e.g. yv8s, an Ultralytics id e.g. yolov8s-cls.pt, or a local .pt path)",
-    )
-
-    parser.add_argument(
-        "--folds",
-        type=int,
-        default=cross_runs,
-        help="Number of folds for cross-validation with 80/10/10 split. Default is 0 (no cross-validation).",
-    )
-    parser.add_argument(
-        "--folds_csv",
-        type=str,
-        default=config_folds_csv or None,
-        help="Path to an explicit cross-validation folds CSV (columns PNG + foldN with train/dev/test cells). "
-        "When set, the train/dev/test split is read from this file (reproducing a model's original split, with "
-        "pages absent from the CSV excluded) instead of being regenerated. Takes precedence over --folds.",
-    )
-    parser.add_argument(
-        "--fold_column",
-        type=str,
-        default=None,
-        help="Fold column to read from --folds_csv (e.g. fold1). If omitted, it is auto-resolved per "
-        "revision from REVISION_BEST_FOLDS.",
-    )
-    parser.add_argument(
-        "--eval_dir",
-        type=str,
-        default=config.get("EVAL", "FOLDER_PAGES"),
-        help="Folder with one sub-folder per category to evaluate on with --eval "
-        "(default: [EVAL] FOLDER_PAGES). With --folds_csv, only the fold's test pages in it are scored.",
-    )
-
-    # Document JSON Integration Arguments — config-driven defaults, mirroring --folds_csv above.
+    # Document JSON Integration Arguments — config-driven defaults.
     parser.add_argument(
         "--document-json",
         type=str,
@@ -302,7 +223,6 @@ def main(argv=None):
     revision_to_base_model = REVISION_TO_BASE_MODEL
     revision_best_models = REVISION_BEST_MODELS
 
-    seed = config.getint("SETUP", "seed")
     batch = config.getint("SETUP", "batch")  # depends on GPU/CPU capabilities
     top_N = config.getint("SETUP", "top_N")  # top N predictions, 3 is enough, 11 for "raw" scores (most scores are 0)
 
@@ -357,26 +277,16 @@ def main(argv=None):
         if args.model == default_model_path:
             args.model = config_model_path
 
-    # The service's default (`version=all`, atrium-project#84): classifying without `-rev`, a local
-    # `-m` checkpoint or `--yolo` runs the five-model ensemble, as `--best` does. `-rev main` is the
-    # one model this used to default to; training, evaluation and weight averaging keep one revision.
-    if (
-        not (args.train or args.eval or args.yolo or args.best or args.average)
-        and args.revision is None
-        and args.model == config_model_path
-    ):
+    # The service's default (`version=all`, atrium-project#84): classifying without `-rev` or a local
+    # `-m` checkpoint runs the five-model ensemble, as `--best` does. `-rev main` is the one model this
+    # used to default to.
+    if not args.best and args.revision is None and args.model == config_model_path:
         args.best = True
 
     input_dir = Path(config_input_dir) if args.directory is None else Path(args.directory)
     top_N, raw, chunked_result_record = args.topn, args.raw, args.chunk
-    args.folds = 0 if not args.train else args.folds
-    args.average = False if args.average_pattern is None else args.average
 
-    if args.yolo:
-        yolo_tag = Path(args.yolo_base).stem.replace(".", "").replace("-", "")
-        revision_model_name_local = f"model_{yolo_tag}"
-        args.model = f"{model_dir}/{revision_model_name_local}"
-    elif args.revision is None:
+    if args.revision is None:
         args.revision = hf_version
         args.base = config_base_model
 
@@ -413,7 +323,7 @@ def main(argv=None):
     # REVISION_BEST_MODELS from the models folder, whatever `-rev` or the config name. Their paradata
     # used to record the configured revision (`main`) and its folder instead (atrium-project#84: a
     # model revision is a parameter that shaped the output).
-    _best_run = bool(getattr(args, "best", False)) and not args.yolo
+    _best_run = bool(getattr(args, "best", False))
     if _best_run:
         _run_revisions = list(revision_best_models)
         _run_model_path = str(model_dir)
@@ -421,7 +331,7 @@ def main(argv=None):
     else:
         _run_revisions = [args.revision] if getattr(args, "revision", None) else []
         _run_model_path = args.model if hasattr(args, "model") else config.get("SETUP", "model", fallback="")
-        _run_base_model = args.yolo_base if args.yolo else args.base
+        _run_base_model = args.base
     # Settings only (atrium-project#84 decision 1): the images and PDFs read and the tables and plots
     # written are inputs/outputs entries by file name and SHA-512 (`_name_run_files`); a local model is
     # named by its folder, a Hugging Face id stays as given.
@@ -436,16 +346,15 @@ def main(argv=None):
         "raw_output": str(getattr(args, "raw", False)),
         "best_models": str(getattr(args, "best", False)),
         "parallel_best": str(getattr(args, "parallel", False)),
-        "yolo": str(args.yolo),
     }
     _paradata_logger = ParadataLogger(
         program="page-classification",
         config=_paradata_cfg,
         paradata_dir=str(output_dir / "paradata"),
-        output_types=["csv", "png"],
+        output_types=["csv"],
         config_dir=str(cur / "setup"),
     )
-    if _run_revisions and not args.yolo:
+    if _run_revisions:
         _paradata_logger.set_parameter("revisions", _run_revisions)
     if getattr(args, "pages", None):
         # The pages classified, as the service records them (atrium-project#84 decision 4).
@@ -461,10 +370,9 @@ def main(argv=None):
         if getattr(args, arg) is not None and getattr(args, arg) is not False and getattr(args, arg) != 0:
             print(arg, "\t=\t", getattr(args, arg))
 
-    # Each folder on its own: the paradata logger above has already made `<output>/paradata`, so
-    # "output folder missing" no longer means "tables and plots missing".
-    for folder in ("tables", "plots"):
-        os.makedirs(output_dir / folder, exist_ok=True)
+    # The paradata logger above has already made `<output>/paradata`, so "output folder missing" no
+    # longer means "tables missing".
+    os.makedirs(output_dir / "tables", exist_ok=True)
 
     if not cp_dir.is_dir():
         os.makedirs(cp_dir)
@@ -474,7 +382,7 @@ def main(argv=None):
 
     # ── [FIX] EARLY EXIT FOR EMPTY INFERENCE INPUTS ───────────────────────────
     formats = parse_formats(args.file_format)
-    if not args.train and not args.eval and not args.average and not args.hf:
+    if not args.hf:
         _test_images = []
         if args.file is not None and Path(args.file).is_file():
             _test_images = [args.file]
@@ -494,309 +402,26 @@ def main(argv=None):
     # ──────────────────────────────────────────────────────────────────────────
 
     # [Phase 1 / G1] Heavy imports deferred
-    import numpy as np
     import pandas as pd
-    from sklearn.metrics import classification_report
 
-    from classifier import ImageClassifier, average_model_weights, split_data_80_10_10, split_data_from_folds
+    from classifier import ImageClassifier
     from parallel_best import EnsembleMemberError, run_best_models  # memory-aware best-models engine + averaging
-    from utils import (
-        collect_images,
-        confusion_plot,
-        dataframe_results,
-        doc_id_and_page,
-        keep_readable,
-        tolerate_scan_quirks,
+    from utils import dataframe_results, doc_id_and_page, keep_readable, tolerate_scan_quirks
+
+    # A truncated scan is an unreadable page, as the service refuses it (atrium-project#84).
+    tolerate_scan_quirks(truncated=False)
+
+    categories = def_categ
+    print(f"Categories: {categories}")
+    classifier = ImageClassifier(
+        checkpoint=args.base,
+        num_labels=len(categories),
+        store_dir=str(cp_dir),
     )
-    from yolo_classifier import YOLOClassifier
-
-    # Training and evaluation decode truncated scans; classification treats one as an unreadable
-    # page, as the service refuses it (atrium-project#84).
-    tolerate_scan_quirks(truncated=bool(args.train or args.eval))
-
-    # ── data loading (train / eval) ───────────────────────────────────────────
-    if args.train or args.eval:
-        epochs = config.getint("TRAIN", "epochs")
-        max_categ = config.getint("TRAIN", "max_categ")
-        log_step = config.getint("TRAIN", "log_step")
-        learning_rate = config.getfloat("TRAIN", "lr")
-
-        data_dir = config.get("TRAIN", "FOLDER_PAGES")
-
-        if args.train:
-            total_files, total_labels, categories = collect_images(data_dir)
-            _paradata_logger.log_component("lindat_dataset")
-
-    if args.eval:
-        data_dir = args.eval_dir
-        testfiles, testLabels, categories = collect_images(data_dir)
-
-        if args.folds_csv:
-            fold_column = resolve_fold_column(args.revision, args.fold_column)
-            print(f"--- Selecting eval TEST subset from {data_dir} via {args.folds_csv} (column '{fold_column}') ---")
-            _, _, testfiles, _, _, testLabels = split_data_from_folds(
-                testfiles, testLabels, args.folds_csv, fold_column, safe_check=False
-            )
-        # The TRUE column of every evaluation table is the dataset's annotation (CC BY-NC 4.0), as for --train.
-        _paradata_logger.log_component("lindat_dataset")
-        _eval_inputs = len(testfiles)  # counted before evaluation: unreadable pages are inputs too
-
-    # ── single classifier instantiation (YOLO or standard) ───────────────────
-    if args.yolo:
-        if not (args.train or args.eval):
-            categories = def_categ
-        print(f"[YOLO] Using YOLO-cls backend: {args.yolo_base}")
-        # Ultralytics (package and base weights) is AGPL-3.0; declared in para_config.txt.
-        _paradata_logger.log_component("ultralytics")
-        classifier = YOLOClassifier(
-            checkpoint=args.yolo_base,
-            num_labels=len(categories),
-            categories=categories,
-            store_dir=str(cp_dir),
-            imgsz=config.getint("YOLO", "yolo_imgsz", fallback=224),
-        )
-    else:
-        if not (args.train or args.eval) or args.best:
-            categories = def_categ
-        print(f"Category input directories found: {categories}")
-        classifier = ImageClassifier(
-            checkpoint=args.base,
-            num_labels=len(categories),
-            store_dir=str(cp_dir),
-        )
-
-    # ── training ──────────────────────────────────────────────────────────────
-    if args.train:
-        if args.yolo:
-            (trainfiles, valfiles, testfiles, trainLabels, valLabels, testLabels) = split_data_80_10_10(
-                total_files, total_labels, seed, max_categ
-            )
-            print(f"[YOLO] Training on {len(trainfiles)} images, validating on {len(valfiles)} images")
-
-            yolo_epochs = config.getint("YOLO", "yolo_epochs", fallback=epochs)
-            yolo_patience = config.getint("YOLO", "yolo_patience", fallback=100)
-            yolo_lr0_cfg = config.getfloat("YOLO", "yolo_lr0", fallback=0.0)
-            yolo_lr0 = yolo_lr0_cfg if yolo_lr0_cfg > 0 else learning_rate
-            yolo_dropout = config.getfloat("YOLO", "yolo_dropout", fallback=0.0)
-            yolo_cache = config.getboolean("YOLO", "yolo_cache", fallback=False)
-
-            classifier.train_model(
-                trainfiles=list(trainfiles),
-                trainLabels=trainLabels,
-                valfiles=list(valfiles),
-                valLabels=valLabels,
-                out_model=revision_model_name_local,
-                num_epochs=yolo_epochs,
-                batch_size=batch,
-                learning_rate=yolo_lr0,
-                output_dir="./yolo_output",
-                logging_steps=log_step,
-                patience=yolo_patience,
-                dropout=yolo_dropout,
-                cache=yolo_cache,
-            )
-
-        else:
-            if args.folds_csv:
-                fold_column = resolve_fold_column(args.revision, args.fold_column)
-
-                print(f"--- Explicit-folds training from {args.folds_csv} (column '{fold_column}') ---")
-
-                (trainfiles, valfiles, testfiles, trainLabels, valLabels, testLabels) = split_data_from_folds(
-                    total_files, total_labels, args.folds_csv, fold_column
-                )
-                os.makedirs(f"{output_dir}/stats", exist_ok=True)
-
-                with open(
-                    f"{output_dir}/stats/{time_stamp}_{revision_model_name_local}_{fold_column}_DATASETS.txt", "w"
-                ) as f:
-                    f.write(f"Training set ({len(trainfiles)} images):\n")
-                    for file in trainfiles:
-                        f.write(f"{file}\n")
-                    f.write(f"\nValidation set ({len(valfiles)} images):\n")
-                    for file in valfiles:
-                        f.write(f"{file}\n")
-                    f.write(f"\nTest set ({len(testfiles)} images):\n")
-                    for file in testfiles:
-                        f.write(f"{file}\n")
-
-                train_loader = classifier.process_images(trainfiles, trainLabels, batch, True)
-                eval_loader = classifier.process_images(valfiles, valLabels, batch, False)
-                test_loader = classifier.process_images(testfiles, testLabels, batch, False)
-
-                print(
-                    f"Training on {len(trainfiles)}, validating on {len(valfiles)}, testing on {len(testfiles)} "
-                    f"(revision {args.revision}, base {args.base})."
-                )
-
-                classifier.train_model(
-                    train_loader,
-                    eval_loader,
-                    output_dir="./model_output",
-                    out_model=revision_model_name_local,
-                    num_epochs=epochs,
-                    learning_rate=learning_rate,
-                    logging_steps=log_step,
-                )
-
-                print(f"--- Evaluating on test set (column '{fold_column}') ---")
-                test_predictions, raw_prediction = classifier.infer_dataloader(test_loader, top_N, raw)
-                test_labels_indices = np.argmax(testLabels, axis=-1).tolist()
-                # An unreadable image has no prediction; keep files, predictions and labels paired.
-                testfiles, test_predictions, raw_prediction, test_labels_indices, skipped = keep_readable(
-                    testfiles, test_predictions, raw_prediction, test_labels_indices
-                )
-                for path in skipped:
-                    _paradata_logger.log_skip(path, "unreadable image")
-
-                top1_preds = [p[0][0] if isinstance(p, list) else p for p in test_predictions]
-
-                print("=" * 40)
-                print(
-                    f"TEST SET's correct percentage:\t{round(100 * sum([1 for true, pred in zip(test_labels_indices, top1_preds) if true == pred]) / len(test_labels_indices), 2)}%"
-                )
-                print("=" * 40)
-                print(
-                    classification_report(
-                        test_labels_indices,
-                        top1_preds,
-                        target_names=categories,
-                        labels=list(range(len(categories))),
-                        zero_division=0,
-                    )
-                )
-
-                rdf, raw_df = dataframe_results(testfiles, test_predictions, categories, top_N, raw_prediction)
-                rdf["TRUE"] = [categories[label] for label in test_labels_indices]
-                rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
-                rdf.to_csv(
-                    f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST.csv",
-                    index=False,
-                )
-
-                if raw:
-                    raw_df["TRUE"] = [categories[label] for label in test_labels_indices]
-                    raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
-                    raw_df.to_csv(
-                        f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_RAW.csv",
-                        index=False,
-                    )
-                print(f"Test results for {revision_model_name_local} (column '{fold_column}') saved.")
-
-            elif args.folds > 0:
-                for i in range(args.folds):
-                    print(f"--- Cross-Validation Fold {i + 1}/{args.folds} ---")
-                    fold_seed = seed + i
-
-                    (trainfiles, valfiles, testfiles, trainLabels, valLabels, testLabels) = split_data_80_10_10(
-                        total_files, total_labels, fold_seed, max_categ
-                    )
-
-                    with open(
-                        f"{output_dir}/stats/{time_stamp}_{revision_model_name_local}_FOLD_{i + 1}_DATASETS.txt", "w"
-                    ) as f:
-                        f.write(f"Training set ({len(trainfiles)} images):\n")
-                        for file in trainfiles:
-                            f.write(f"{file}\n")
-                        f.write(f"\nValidation set ({len(valfiles)} images):\n")
-                        for file in valfiles:
-                            f.write(f"{file}\n")
-                        f.write(f"\nTest set ({len(testfiles)} images):\n")
-                        for file in testfiles:
-                            f.write(f"{file}\n")
-
-                    classifier = ImageClassifier(
-                        checkpoint=args.base, num_labels=len(categories), store_dir=str(cp_dir)
-                    )
-
-                    train_loader = classifier.process_images(trainfiles, trainLabels, batch, True)
-                    eval_loader = classifier.process_images(valfiles, valLabels, batch, False)
-                    test_loader = classifier.process_images(testfiles, testLabels, batch, False)
-
-                    print(
-                        f"Fold {i + 1}: Training on {len(trainfiles)}, validating on {len(valfiles)}, testing on {len(testfiles)}."
-                    )
-
-                    classifier.train_model(
-                        train_loader,
-                        eval_loader,
-                        output_dir=f"./model_output_fold_{i + 1}",
-                        out_model=f"{revision_model_name_local}{i + 1}",
-                        num_epochs=epochs,
-                        learning_rate=learning_rate,
-                        logging_steps=log_step,
-                    )
-
-                    print(f"--- Evaluating on test set for fold {i + 1} ---")
-                    test_predictions, raw_prediction = classifier.infer_dataloader(test_loader, top_N, raw)
-                    test_labels_indices = np.argmax(testLabels, axis=-1).tolist()
-                    # An unreadable image has no prediction; keep files, predictions and labels paired.
-                    testfiles, test_predictions, raw_prediction, test_labels_indices, skipped = keep_readable(
-                        testfiles, test_predictions, raw_prediction, test_labels_indices
-                    )
-                    for path in skipped:
-                        _paradata_logger.log_skip(path, "unreadable image")
-
-                    top1_preds = [p[0][0] if isinstance(p, list) else p for p in test_predictions]
-
-                    print("=" * 40)
-                    print(
-                        f"TEST SET's correct percentage:\t{round(100 * sum([1 for true, pred in zip(test_labels_indices, top1_preds) if true == pred]) / len(test_labels_indices), 2)}%"
-                    )
-                    print("=" * 40)
-                    print(
-                        classification_report(
-                            test_labels_indices,
-                            top1_preds,
-                            target_names=categories,
-                            labels=list(range(len(categories))),
-                            zero_division=0,
-                        )
-                    )
-
-                    rdf, raw_df = dataframe_results(testfiles, test_predictions, categories, top_N, raw_prediction)
-                    rdf["TRUE"] = [categories[label] for label in test_labels_indices]
-                    rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
-                    rdf.to_csv(
-                        f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_FOLD_{i + 1}.csv",
-                        index=False,
-                    )
-
-                    if raw:
-                        raw_df["TRUE"] = [categories[label] for label in test_labels_indices]
-                        raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
-                        raw_df.to_csv(
-                            f"{output_dir}/tables/{time_stamp}_{len(test_labels_indices)}_{revision_model_name_local}_TEST_RAW_FOLD_{i + 1}.csv",
-                            index=False,
-                        )
-
-                    print(f"Test results for fold {i + 1} saved.")
-
-            else:
-                (trainfiles, valfiles, testfiles, trainLabels, valLabels, testLabels) = split_data_80_10_10(
-                    total_files, total_labels, seed, max_categ
-                )
-
-                train_loader = classifier.process_images(trainfiles, trainLabels, batch, True)
-                eval_loader = classifier.process_images(valfiles, valLabels, batch, False)
-
-                print(f"Training on {len(trainfiles)} images, evaluating on {len(valfiles)} images")
-                print(f"Base model: {args.base}, local model name: {revision_model_name_local}")
-                classifier.train_model(
-                    train_loader,
-                    eval_loader,
-                    output_dir="./model_output",
-                    out_model=revision_model_name_local,
-                    num_epochs=epochs,
-                    learning_rate=learning_rate,
-                    logging_steps=log_step,
-                )
 
     # ── HuggingFace hub ───────────────────────────────────────────────────────
     if args.hf:
-        if args.yolo:
-            print("[YOLO] --hf is not supported for YOLO models. Skipping hub download.")
-        elif args.best:
+        if args.best:
             # The ensemble (the default, or --best): every member not yet in the models folder is
             # fetched from the Hub and saved there, where the ensemble reads it (atrium-project#84).
             for rev, member_base in revision_best_models.items():
@@ -808,20 +433,6 @@ def main(argv=None):
                 member.load_from_hub(config.get("HF", "repo_name"), rev)
                 member.save_model(str(member_path))
         else:
-            # ----------------------------------------------
-            # ----- UNCOMMENT for pushing to HF repo -------
-            # ----------------------------------------------
-            # print(f"Deleting {args.revision} branch")
-            # try:
-            #     delete_branch(config.get("HF", "repo_name"), repo_type="model", branch=args.revision,
-            #                   token=config.get("HF", "token"))
-            # except Exception as e:
-            #     print(f"Branch {args.revision} not found or couldn't be deleted. Skipping deletion.")
-            #
-            # print(f"Creating fresh {args.revision} branch")
-            # create_branch(config.get("HF", "repo_name"), repo_type="model", branch=args.revision, exist_ok=True,
-            #               token=config.get("HF", "token"))
-
             # loading from repo
             classifier.load_from_hub(config.get("HF", "repo_name"), args.revision)
             hf_model_name_local = f"model_{args.revision.replace('.', '')}"
@@ -830,93 +441,11 @@ def main(argv=None):
             classifier.load_model(hf_model_path)
 
     else:
-        if not args.average and not args.best:
+        if not args.best:
             classifier.load_model(args.model)
 
-    # ── evaluation ────────────────────────────────────────────────────────────
-    if args.eval:
-        print(f"\tModel loaded:\t{revision_model_name_local}\t{args.model}")
-        print(f"\t*\t--- Evaluating on the test set ({len(testfiles)} images) ---")
-
-        if args.yolo:
-            yolo_loader = classifier.create_dataloader(list(testfiles), batch)
-            eval_predictions, raw_prediction = classifier.infer_dataloader(yolo_loader, top_N, raw)
-        else:
-            test_loader = classifier.process_images(testfiles, testLabels, batch, False)
-            eval_predictions, raw_prediction = classifier.infer_dataloader(test_loader, top_N, raw)
-
-        test_labels_indices = np.argmax(testLabels, axis=-1).tolist()
-        # An unreadable image has no prediction; keep files, predictions and labels paired.
-        testfiles, eval_predictions, raw_prediction, test_labels_indices, skipped = keep_readable(
-            testfiles, eval_predictions, raw_prediction, test_labels_indices
-        )
-        for path in skipped:
-            _paradata_logger.log_skip(path, "unreadable image")
-        _eval_processed = len(testfiles)
-
-        rdf, raw_df = dataframe_results(testfiles, eval_predictions, categories, top_N, raw_prediction)
-        number_of_rows = len(rdf.index)
-
-        rdf["TRUE"] = [categories[i] for i in test_labels_indices]
-        rdf = rdf.sort_values(["FILE", "PAGE"], ascending=[True, True])
-        rdf.to_csv(
-            f"{output_dir}/tables/{time_stamp}_{number_of_rows}_{revision_model_name_local}_TOP-{top_N}_EVAL.csv",
-            sep=",",
-            index=False,
-        )
-        _paradata_logger.log_success("csv")
-        print(f"Evaluation results for TOP-{top_N} predictions are recorded into {output_dir}/tables/ directory")
-
-        if raw:
-            raw_df["TRUE"] = [categories[i] for i in test_labels_indices]
-            raw_df = raw_df.sort_values(categories, ascending=[False] * len(categories))
-            raw_df.to_csv(
-                f"{output_dir}/tables/{time_stamp}_{number_of_rows}_{revision_model_name_local}_EVAL_RAW.csv",
-                sep=",",
-                index=False,
-            )
-            print(f"RAW Evaluation results are recorded into {output_dir}/tables/ directory")
-
-        confusion_plot(
-            eval_predictions,
-            test_labels_indices,
-            categories,
-            revision_model_name_local,
-            top_N,
-            output_dir=str(output_dir),
-        )
-        _paradata_logger.log_success("png")
-
-        print(f"\t*\t--- Evaluation of {revision_model_name_local} completed ---")
-
-    # ── model averaging (ViT/CNN only) ────────────────────────────────────────
-    if args.average:
-        print("\n" + "=" * 60)
-        print("AVERAGING EXISTING FOLD MODELS")
-        print("=" * 60)
-
-        base_model_for_pattern = None
-        for version_key, model_path in revision_to_base_model.items():
-            if version_key.rstrip(".") in args.average_pattern:
-                base_model_for_pattern = model_path
-                break
-
-        if base_model_for_pattern:
-            try:
-                averaged_path = average_model_weights(
-                    model_dir=str(model_dir),
-                    model_name_pattern=str(args.average_pattern),
-                    base_model=base_model_for_pattern,
-                    num_labels=len(categories),
-                )
-                print(f"Averaged model saved to: {averaged_path}")
-            except Exception as e:
-                print(f"Error averaging models: {e}")
-        else:
-            print(f"Could not determine base model for pattern: {args.average_pattern}")
-
     # ── inference ─────────────────────────────────────────────────────────────
-    _total_inputs = _eval_inputs if args.eval else 0  # an evaluation's pages are its inputs
+    _total_inputs = 0
 
     # PDFs are rendered page by page with the service's renderer (page_inputs.py,
     # atrium-project#72): `-f x.pdf`, and the PDFs of `-d` when `-ff` names pdf. Their pages then
@@ -974,8 +503,6 @@ def main(argv=None):
     def _failed_documents():
         """The documents that fail a classification run (exit 1, `action_status: failed`): a page image
         could not be read, or a page has no record key of its own (`unkeyed`)."""
-        if args.train or args.eval:
-            return set()
         return _unreadable_documents() | set(unkeyed)
 
     def _write_records(rdf, csv_ref):
@@ -1076,44 +603,39 @@ def main(argv=None):
 
                 _paradata_logger.log_success("csv")
             else:
-                if args.yolo:
-                    print("[YOLO] --best is not supported for YOLO models. Run without --best.")
-                else:
-                    avg_csv_path = run_best_models(
-                        test_images=[args.file],
-                        categories=categories,
-                        revision_best_models=revision_best_models,
-                        model_dir=str(model_dir),
-                        cp_dir=str(cp_dir),
-                        batch=batch,
-                        top_N=args.topn,
-                        output_dir=str(output_dir),
-                        time_stamp=time_stamp,
-                        paradata_logger=_paradata_logger,
-                        parallel=args.parallel,
-                        save_intermediates=args.save_intermediates,
-                        average_best=not args.no_average_best,
-                    )
+                avg_csv_path = run_best_models(
+                    test_images=[args.file],
+                    categories=categories,
+                    revision_best_models=revision_best_models,
+                    model_dir=str(model_dir),
+                    cp_dir=str(cp_dir),
+                    batch=batch,
+                    top_N=args.topn,
+                    output_dir=str(output_dir),
+                    time_stamp=time_stamp,
+                    paradata_logger=_paradata_logger,
+                    parallel=args.parallel,
+                    save_intermediates=args.save_intermediates,
+                    average_best=not args.no_average_best,
+                )
 
-                    if avg_csv_path:
-                        avg_df = pd.read_csv(avg_csv_path)
-                        print(
-                            f"\nFile {args.file} — averaged predictions from {len(revision_best_models)} best models:"
+                if avg_csv_path:
+                    avg_df = pd.read_csv(avg_csv_path)
+                    print(f"\nFile {args.file} — averaged predictions from {len(revision_best_models)} best models:")
+                    for _, row in avg_df.iterrows():
+                        for n in range(1, args.topn + 1):
+                            cls_col, scr_col = f"CLASS-{n}", f"SCORE-{n}"
+                            if cls_col in avg_df.columns and pd.notna(row.get(cls_col)) and row.get(cls_col) != "":
+                                print(f"\t{row[cls_col]}:  {round(float(row[scr_col]) * 100, 2)}%")
+
+                    if args.document_json_out:
+                        write_document_record(
+                            rdf=avg_df,
+                            document_json=args.document_json,
+                            document_json_out=args.document_json_out,
+                            paradata_logger=_paradata_logger,
+                            strict=args.strict_document_json,
                         )
-                        for _, row in avg_df.iterrows():
-                            for n in range(1, args.topn + 1):
-                                cls_col, scr_col = f"CLASS-{n}", f"SCORE-{n}"
-                                if cls_col in avg_df.columns and pd.notna(row.get(cls_col)) and row.get(cls_col) != "":
-                                    print(f"\t{row[cls_col]}:  {round(float(row[scr_col]) * 100, 2)}%")
-
-                        if args.document_json_out:
-                            write_document_record(
-                                rdf=avg_df,
-                                document_json=args.document_json,
-                                document_json_out=args.document_json_out,
-                                paradata_logger=_paradata_logger,
-                                strict=args.strict_document_json,
-                            )
 
         if single_pdf or args.dir or args.directory is not None:
             if single_pdf:
@@ -1249,29 +771,26 @@ def main(argv=None):
                         print("Final RAW daily file sorted by FILE and PAGE, as the TOP file.")
 
             else:  # args.best == True
-                if args.yolo:
-                    print("[YOLO] --best is not supported for YOLO models. Run without --best.")
-                else:
-                    avg_csv_path = run_best_models(
-                        test_images=test_images,
-                        categories=categories,
-                        revision_best_models=revision_best_models,
-                        model_dir=str(model_dir),
-                        cp_dir=str(cp_dir),
-                        batch=batch,
-                        top_N=top_N,
-                        output_dir=str(output_dir),
-                        time_stamp=time_stamp,
-                        paradata_logger=_paradata_logger,
-                        parallel=args.parallel,
-                        save_intermediates=args.save_intermediates,
-                        average_best=not args.no_average_best,
-                    )
-                    if avg_csv_path:
-                        print(f"Averaged results for TOP-{top_N} predictions → {avg_csv_path}")
-                        avg_df = pd.read_csv(avg_csv_path)
+                avg_csv_path = run_best_models(
+                    test_images=test_images,
+                    categories=categories,
+                    revision_best_models=revision_best_models,
+                    model_dir=str(model_dir),
+                    cp_dir=str(cp_dir),
+                    batch=batch,
+                    top_N=top_N,
+                    output_dir=str(output_dir),
+                    time_stamp=time_stamp,
+                    paradata_logger=_paradata_logger,
+                    parallel=args.parallel,
+                    save_intermediates=args.save_intermediates,
+                    average_best=not args.no_average_best,
+                )
+                if avg_csv_path:
+                    print(f"Averaged results for TOP-{top_N} predictions → {avg_csv_path}")
+                    avg_df = pd.read_csv(avg_csv_path)
 
-                        _write_records(avg_df, avg_csv_path)
+                    _write_records(avg_df, avg_csv_path)
 
         # A document that failed (no record) fails the run: exit 1, and its paradata say `failed`
         # before they are written (D13; they said `completed`).
@@ -1292,8 +811,7 @@ def main(argv=None):
         raise
     finally:
         _name_run_files(_paradata_logger, _read_inputs, output_dir, _run_started)
-        # An evaluation counts the pages it scored, not the tables and plots it wrote.
-        _paradata_logger.finalize(_total_inputs, _eval_processed if args.eval else None)
+        _paradata_logger.finalize(_total_inputs)
         _render_root.cleanup()
 
     return 1 if failed else 0
@@ -1302,7 +820,7 @@ def main(argv=None):
 def _name_run_files(logger, inputs, output_dir, since: float) -> None:
     """Name the files a run read and wrote, by file name and SHA-512, never by path (atrium-project#84
     decision 1): the images and PDFs it read (`inputs`), and the files it wrote under the results folder
-    (`output_dir`: tables, statistics, plots) since it started. The paradata folder and the records
+    (`output_dir`: tables) since it started. The paradata folder and the records
     (`*.document.json`, named by their distribution, `atrium/document-json`) are left out."""
     logger.add_input_files(*[p for p in dict.fromkeys(inputs) if p and os.path.isfile(p)])
     root = Path(output_dir)

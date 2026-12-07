@@ -2,7 +2,7 @@
 page_inputs.py — the pages a classification run reads, the same on the command line and in the service.
 
 `run.py` used to take page IMAGES only: one extension (`-ff`, case-sensitive), and a PDF had to be
-split into PNG files first with `data_scripts/unix/pdf2png.sh`. `POST /predict_document` meanwhile
+split into PNG files first with a separate script. `POST /predict_document` meanwhile
 rendered PDF pages itself with pypdfium2, and `POST /predict_image` took any image Pillow reads.
 This module gives the command line the service's readers (atrium-project#72, the service–CLI
 alignment):

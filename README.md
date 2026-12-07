@@ -22,8 +22,9 @@ follows a strict server-client split:
 - **Skill contract** 📜 - [`SKILL.md`](SKILL.md) tells the agent when and how to use it:
   category semantics, model selection, ambiguity handling, and error playbooks.
 
-For training, evaluation, data preparation, and full project documentation, see the
-[`test`](https://github.com/ufal/atrium-page-classification/tree/test) branch - this
+For the full project documentation, see the
+[`test`](https://github.com/ufal/atrium-page-classification/tree/test) branch; training, evaluation and data
+preparation are on the [`research`](https://github.com/ufal/atrium-page-classification/tree/research) branch. This
 branch intentionally carries only what the skill needs.
 
 ### Table of contents 📑
@@ -116,7 +117,7 @@ python3 run.py -d scans/ --best --hf          # best-5 ensemble, averaged CSV
 ```
 
 Training, evaluation, and dataset tooling are intentionally **not** on this branch -
-see the [`test`](https://github.com/ufal/atrium-page-classification/tree/test) branch.
+see the [`research`](https://github.com/ufal/atrium-page-classification/tree/research) branch.
 
 Output columns: `FILE, PAGE, RANK, LABEL, SCORE`. The 11 categories 🪧 and their routing
 semantics are documented in [`SKILL.md`](SKILL.md#categories-).
