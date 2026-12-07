@@ -1,38 +1,33 @@
 {
   "schema_version": "3.0",
   "program": "page-classification",
-  "tool_version": "v2.0.0-beta",
+  "tool_version": "v2.0.2-beta",
   "repository": "https://github.com/ufal/atrium-page-classification",
-  "runner_ref": "f45743069b18c5e4c9ff221b85943517c6bf3cec",
+  "runner_ref": "e08acc93627457cb2402898e3396e00495148e5e",
   "docker_image": "",
   "python_version": "3.11.4 (main, Jul 26 2023, 14:53:35) [GCC 11.3.0]",
-  "run_id": "261128-110424",
-  "run_uuid": "urn:uuid:0d3a8a50-b09f-4c3f-aa45-602061448436",
+  "run_id": "261207-140643",
+  "run_uuid": "urn:uuid:6af36d55-70da-40b1-8286-10370c840c60",
   "run_agent": "",
   "action_status": "completed",
-  "start_time": "2026-11-28T11:04:24.941626+00:00",
-  "end_time": "2026-11-28T11:05:25.891090+00:00",
-  "duration_seconds": 60.949,
+  "start_time": "2026-12-07T14:06:43.122850+00:00",
+  "end_time": "2026-12-07T14:07:39.104895+00:00",
+  "duration_seconds": 55.982,
   "config": {
-    "model_path": "model",
-    "revision": "v1.4,v2.4,v3.4,v4.4,v5.4",
-    "base_model": "timm/tf_efficientnetv2_m.in21k_ft_in1k,google/vit-base-patch16-224,google/vit-base-patch16-384,timm/regnety_160.swag_ft_in1k,google/vit-large-patch16-384",
+    "model_path": "models/model/model_v44",
+    "revision": "v4.4",
+    "base_model": "timm/regnety_160.swag_ft_in1k",
     "top_n": 3,
     "batch_size": "16",
     "file_format": "png",
     "mode": "directory",
     "raw_output": "False",
-    "best_models": "True",
-    "parallel_best": "False",
-    "yolo": "False"
+    "best_models": "False",
+    "parallel_best": "False"
   },
   "parameters": {
     "revisions": [
-      "v1.4",
-      "v2.4",
-      "v3.4",
-      "v4.4",
-      "v5.4"
+      "v4.4"
     ],
     "page_selection": {
       "rule": "all",
@@ -1188,38 +1183,8 @@
   ],
   "outputs": [
     {
-      "name": "20261128-1204_BEST_5_models_AVG_TOP-3.csv",
-      "sha512": "91987278cc9ad02d347a058edaf1ec5ea3966318c302fa890c083a42b16794a5dc7f374ee16d28475c1c0e5af3122aae64d752db67a157a540d1a38c60807ade",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_BEST_5_models_TOP-1.csv",
-      "sha512": "d38d07f43b071418510ba5ed89d46b5ad4c5a1ddd56dcf28424574f3049b6c7c637522b0ff5a7f2b1c32df2876da1c292425c3df62e9cb5a6c8d8f953c574117",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_v14_TOP-3.csv",
-      "sha512": "aff2361ca51743a585ace591bdf45b9b256b5db6b595a7eefc9eb43a331bf15ba0697e6f561feb22cd5115df1e17ccd60a7bb73022879d7eecb0c4772c641488",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_v24_TOP-3.csv",
-      "sha512": "7835d86a58bf4ff565560c78f1eb7cb99e81c5b48e0a51fd843bf87529df0921357c97ffbbe5ca9b365857ea1bf09b54860c2b2f59ef2352918a2d88dd0a725c",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_v34_TOP-3.csv",
-      "sha512": "0e23aba79548cf2f2ee755e9cea6f70dc5469f79bb958f05acd8cad3ad0cc325ab1beaf10306370ee967ed8d77219af343fa2d51ec912f0b8d0ea50425cf405a",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_v44_TOP-3.csv",
-      "sha512": "c7ef67941170a05f5d98a2d9e59cb9a4c4d996c5d401d48a960a55e049e5ac15163ee1cff76400f95e22bc086115789c80c687f55f439707492a622827146329",
-      "stored": false
-    },
-    {
-      "name": "20261128-1204_v54_TOP-3.csv",
-      "sha512": "022b4f46357ae1984f984b4a45327eeae05bba1b09c74a3e3e31dd28b08411970b657445f8514ec29344a217829817223a499eee0ff6a79a1b3767de49eb19ae",
+      "name": "20261207-1506_model_v44_TOP-3.csv",
+      "sha512": "c4d6c8ff630ecb2696bb42cf9fc89561552ef54a035f96f3f885ad775d02f2d82bef379781b808729ade2eaec79fc06bd5b8684041d9c790ae6838719ba4028a",
       "stored": false
     }
   ],
@@ -1232,15 +1197,13 @@
   ],
   "statistics": {
     "input_files_total": 229,
-    "successfully_processed": 1146,
+    "successfully_processed": 229,
     "skipped_files": 0,
     "output_counts_by_type": {
-      "csv": 1146,
-      "png": 0
+      "csv": 229
     },
     "performance_per_minute": {
-      "csv": 1128.1477,
-      "png": 0.0
+      "csv": 245.4358
     }
   },
   "skipped_files_detail": [],
