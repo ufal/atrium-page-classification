@@ -32,11 +32,11 @@ each category. No text is read, so the language of the page does not matter.
 
 The inference method, with the five models of the ensemble:
 
-![The inference method with the five selected models](../supplementary/figures/page-sort.png)
+![The inference method with the five selected models](figures/page-sort.png)
 
 ## The models
 
-![The model architecture](../supplementary/figures/architecture.png)
+![The model architecture](figures/architecture.png)
 
 The fine-tuned models are in ÚFAL's [vit-historical-page](https://huggingface.co/ufal/vit-historical-page)
 repository, one revision per model. Their bases are Google's ViT-B/16 at 224 and 384 pixels and ViT-L/16 at 384
@@ -45,8 +45,9 @@ pixels, and timm's RegNetY-16GF (`regnety_160.swag_ft_in1k`) and EfficientNetV2-
 HTTP service (`POST /predict_image`, `POST /predict_document`), and an Agent Skill that wraps the service. The
 revisions, their generations and sizes: [reference/models.md](reference/models.md).
 
-Two alternatives sit beside the main line: an Ultralytics YOLO classification backend (`--yolo`), and a CLIP-based
-classifier on the `clip` branch ([models](reference/models.md#alternatives-beside-the-main-line)).
+A CLIP-based classifier sits beside the main line on the `clip` branch
+([models](reference/models.md#alternatives-beside-the-main-line)). Training, evaluation and a YOLO classification
+backend are on the `research` branch.
 
 ## How a prediction is made
 
@@ -82,10 +83,7 @@ it is named: a revision with `-rev`, or a local checkpoint with `-m`. A member t
 The averaging is a mean of probabilities, not a majority vote: confident models weigh more than uncertain ones. It
 usually raises overall accuracy, but it can lower it for the most ambiguous pairs, such as `TEXT` and `TEXT_T`, whose
 pages often look alike. The ensemble has no held-out accuracy of its own, because its members were trained on
-different folds ([evaluation/results.md](evaluation/results.md)).
-
-`--average` is a different thing: it averages the **weights** of several fold checkpoints of one base model into a
-single model, before any page is seen ([training.md](training.md#averaging-fold-models)).
+different folds ([the evaluation](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md), on the `research` branch).
 
 **Where the command line and the service differ** (on purpose, and pinned by `tests/test_cli_service_parity.py`):
 
@@ -105,11 +103,10 @@ Everything else is the same on both sides:
 
 A document is classified page by page. A PDF is rendered into page images by one renderer (`service/pdf_render.py`),
 on the command line (`-f report.pdf`, or `-d` with `-ff …,pdf`) and in the service alike, and each page gets its own
-category. The [data-preparation scripts](data-preparation.md#pdf-to-png) can split a collection ahead of a run. A page
-image's file name carries the document and the page number
+category. A page image's file name carries the document and the page number
 ([usage.md](usage.md#name-the-page-images)).
 
-![Multi-page document inference](../supplementary/figures/use-case.png)
+![Multi-page document inference](figures/use-case.png)
 
 ## The memory-aware `--best` engine
 

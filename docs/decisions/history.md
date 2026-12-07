@@ -4,7 +4,7 @@
 and an ensemble of five. In September 2026 the ensemble moved from `vX.3` to the retrained `vX.4`. In October the
 `vX.3` accuracy of 98–99 % was found to be measured mostly on training pages, and held-out figures of 94.64–95.87 %
 replaced it. For a user, this explains why the published figures are lower than they once were. This page is not the
-changelog, and it does not repeat the measurements ([results](../evaluation/results.md)).
+changelog, and it does not repeat the measurements ([results](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md)).
 
 For contributors and reviewers: why page-classification is shaped the way it is, in the order it happened. The
 release-by-release list is the Release History in [CONTRIBUTING.md](../../CONTRIBUTING.md#release-history); the
@@ -38,7 +38,7 @@ notes say so. The first was DeepDoctection layout analysis plus a hand-written c
 that to the ViT family, and `v0.9.0` to EfficientNetV2, RegNetY and DiT, with cross-validation.
 
 **2. Picking the five** (`v0.11.0` → `v0.12.1`). A twelve-model sweep settles on RegNetY as the leader and on five
-models for the ensemble ([the sweep](../evaluation/sweep-2025.md)); result averaging, the `--best` path and a first
+models for the ensemble ([the sweep](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/sweep-2025.md)); result averaging, the `--best` path and a first
 API draft land together. The two version namespaces of
 [reference/models.md](../reference/models.md#two-version-namespaces-and-where-they-collide) originate here.
 
@@ -70,7 +70,7 @@ The question was whether that changed anything.
 
 The path taken was to make the *split* reproducible rather than regenerate it. `--folds_csv` reads the train, dev and
 test assignments from an explicit CSV and leaves out pages absent from it. A model can then be retrained on the split
-it originally saw ([training.md](../training.md#retraining-on-explicit-dataset-folds)). The registry gained
+it originally saw ([training.md](https://github.com/ufal/atrium-page-classification/blob/research/docs/training.md#retraining-on-explicit-dataset-folds)). The registry gained
 `REVISION_BEST_FOLDS` and the rule `splitN ↔ foldN ↔ seed 420 + (N−1)`.
 
 **The answer, measured on 2026-06-29:** run page by page on a 229-page sample, the `vX.4` ensemble disagreed with
@@ -144,7 +144,7 @@ came in steps. `v1.9.6-beta` fixed the selection script and added the split of r
 `v1.9.8-beta` made `-rev` build on the revision's own base model (an EfficientNet revision had been fed RegNetY's
 normalisation) and added the staging and SLURM scripts. `v1.9.9-beta` published the five `vX.4` models scored on their
 folds' held-out test pages (94.64–95.87 % top-1) and described what was wrong with the old results. The full account:
-[result/README.md](../../result/README.md); the results: [evaluation/results.md](../evaluation/results.md).
+[result/README.md](https://github.com/ufal/atrium-page-classification/blob/research/result/README.md) on the `research` branch; the results: [evaluation/results.md](https://github.com/ufal/atrium-page-classification/blob/research/docs/evaluation/results.md).
 
 ## The raw records
 
