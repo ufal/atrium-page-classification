@@ -11,7 +11,7 @@ branch, in `result/README.md` and `docs/evaluation/` there.
 | `*_BEST_5_models_*.csv`      | the `--best` ensemble on `small_data_samples`: the averaged Top-3 table and the wide Top-1 table |
 | `*_v?4_TOP-3.csv`            | each of the five members' own table from the same run (`--save-intermediates`)                   |
 | `*_model_v44_TOP-3.csv`      | one model (`v4.4`) on the same pages                                                             |
-| `paradata/`                  | the paradata 3.0 logs of those two runs, made with v2.0.0-beta                                   |
+| `paradata/`                  | the paradata 3.0 logs of those two runs, each naming the version that made it                    |
 
 The pages of `small_data_samples` come from theses, slides, our own papers and web pages: they are outside the
 training data, and their folders were never checked as evaluation labels. The columns of each table are explained in
