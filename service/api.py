@@ -823,7 +823,7 @@ def get_info():
     response_model=ImageResponse,
     responses={
         200: {"description": "The categories, and the record when one was asked for."},
-        **error_responses(413, 415, 503),
+        **error_responses(409, 413, 415, 503),
     },
 )
 async def predict_image(
@@ -919,7 +919,7 @@ async def predict_image(
             "model": DocumentResponse,
             "description": "The categories of every page, and the record when one was asked for.",
         },
-        **error_responses(413, 415, 503),
+        **error_responses(409, 413, 415, 503),
     },
 )
 async def predict_document(

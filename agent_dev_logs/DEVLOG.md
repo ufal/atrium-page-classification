@@ -1425,8 +1425,8 @@ Documentation only; no code, test or configuration change.
   * The shared modules are re-vendored from the hub's #84 Q23 commit.
   * `/predict_image` and `/predict_document` take `paradata_job` (a form part, read and checked before any model
     runs) and return it with the call's run in page-classification's block. A part that is not a job crate is refused
-    with 422 `invalid_paradata_job`, and a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` with 409.
-    `service/openapi.json` is re-exported.
+    with 422 `invalid_paradata_job`, and a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` with 409, which both
+    operations declare (the hub's follow-up rule). `service/openapi.json` is re-exported.
   * `run.py --paradata-dir`: the flag, else `$PARADATA_DIR`, else `<FOLDER_RESULTS>/paradata` (the E2E needed it).
     With `ATRIUM_PARADATA_JOB` set, a run also joins that job crate.
   * `.env.example` documents `ATRIUM_PARADATA_JOB`, `ATRIUM_PARADATA_JOB_ON_RERUN` and `PARADATA_DIR`.
