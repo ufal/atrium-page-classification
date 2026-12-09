@@ -25,6 +25,7 @@ import types
 
 import pytest
 
+import atrium_rocrate as rc
 from atrium_document import canonical_doc_id, load_document, validate_document
 from service.document_json import build_document_record, doc_id_for_document, doc_id_for_image
 
@@ -991,3 +992,92 @@ class TestInputDistribution:
             input_distribution("rendered-pdf", "application/pdf")
         with pytest.raises(ValueError):
             input_distribution("scan", None)
+
+
+# ---------------------------------------------------------------------------------------
+# The document's job crate (atrium-project#84 Q23)
+# ---------------------------------------------------------------------------------------
+
+
+class TestParadataJob:
+    """Both operations take the job crate as the `paradata_job` part and return it with this call's run
+    in page-classification's own block, every other block as sent (`atrium_service.job_with_action`). A
+    part that is not a job crate is refused before any model runs; a re-run of the same step on the same
+    inputs follows `ATRIUM_PARADATA_JOB_ON_RERUN`."""
+
+    @staticmethod
+    def _job_with_an_earlier_step():
+        """A job crate already holding ocr-postprocess's run, as the record builder would return it."""
+        return rc.put_block(rc.job_crate("CTX01"), "ocr-postprocess", [rc._sample_paradata()[0]])
+
+    @staticmethod
+    def _image_call(client, job, **extra):
+        files = {
+            "file": ("CTX01_0001.png", _png_bytes(), "image/png"),
+            "document_json": ("CTX01.document.json", json.dumps(_upstream_baseline()).encode(), "application/json"),
+        }
+        if job is not None:
+            files["paradata_job"] = ("CTX01.job.json", rc.to_json(job).encode(), "application/json")
+        return client.post("/predict_image", data={"version": "v4.3", "topn": 3, **extra}, files=files)
+
+    def test_predict_image_returns_the_job_crate_with_its_run_in_its_own_block(self, client):
+        job = TestParadataJob._job_with_an_earlier_step()
+        body = TestParadataJob._image_call(client, job).json()
+        returned = body["paradata_job"]
+        assert sorted(rc.blocks_of(returned)) == ["ocr-postprocess", "page-classification"]
+        assert rc.check_update(job, returned, "page-classification") == []
+        (run,) = rc.blocks_of(returned)["page-classification"]
+        assert run["run_uuid"] == body["paradata"]["@id"]
+
+    def test_predict_document_returns_the_job_crate_too(self, client, fake_pdfium):
+        job = TestParadataJob._job_with_an_earlier_step()
+        response = client.post(
+            "/predict_document",
+            data={"version": "v4.3", "topn": 3, "document_json_out": "true"},
+            files={
+                "file": ("CTX01.pdf", b"%PDF-1.4 fake", "application/pdf"),
+                "paradata_job": ("CTX01.job.json", rc.to_json(job).encode(), "application/json"),
+            },
+        )
+        assert response.status_code == 200
+        returned = response.json()["paradata_job"]
+        assert rc.check_update(job, returned, "page-classification") == []
+        assert rc.verify_job_crate(returned) == []
+
+    def test_without_a_job_crate_none_comes_back(self, client, fake_pdfium):
+        assert TestParadataJob._image_call(client, None).json()["paradata_job"] is None
+        response = client.post(
+            "/predict_document",
+            data={"version": "v4.3", "topn": 3},
+            files={"file": ("CTX01.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        )
+        assert "paradata_job" not in response.json()
+
+    def test_a_part_that_is_not_a_job_crate_is_refused_before_inference(self, client, monkeypatch):
+        from service import api
+
+        def no_inference(*args, **kwargs):
+            raise AssertionError("the model ran on a request that is refused")
+
+        monkeypatch.setattr(api.manager, "predict_detailed", no_inference)
+        edited = json.loads(rc.to_json(TestParadataJob._job_with_an_earlier_step()))
+        edited["@graph"][1]["name"] = "edited by hand"
+        for raw in (b"{not json", json.dumps(edited).encode()):
+            response = client.post(
+                "/predict_image",
+                data={"version": "v4.3"},
+                files={
+                    "file": ("CTX01_0001.png", _png_bytes(), "image/png"),
+                    "paradata_job": ("CTX01.job.json", raw, "application/json"),
+                },
+            )
+            assert response.status_code == 422 and response.json()["reason"] == "invalid_paradata_job"
+
+    def test_a_rerun_on_the_same_inputs_follows_the_policy(self, client, monkeypatch):
+        first = TestParadataJob._image_call(client, rc.job_crate("CTX01")).json()["paradata_job"]
+        replaced = TestParadataJob._image_call(client, first).json()["paradata_job"]
+        assert len(rc.blocks_of(replaced)["page-classification"]) == 1
+        assert rc.blocks_of(replaced) != rc.blocks_of(first)  # the later run replaced the earlier one
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB_ON_RERUN", "fail")
+        refused = TestParadataJob._image_call(client, replaced)
+        assert refused.status_code == 409 and refused.json()["reason"] == "invalid_paradata_job"

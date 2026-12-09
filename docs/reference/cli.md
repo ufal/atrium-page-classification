@@ -68,6 +68,7 @@ How the engine schedules the models: [../how-it-works.md](../how-it-works.md#the
 | `--document-json-dir`                                | `[DOCUMENT] document_json_dir`     | a baseline directory, for a batch run                           |
 | `--document-json-out-dir`                            | `[DOCUMENT] document_json_out_dir` | the output directory, one `<doc_id>.document.json` per document |
 | `--strict-document-json / --no-strict-document-json` | `False` (`[DOCUMENT] strict`)      | turn ownership and schema warnings into errors                  |
+| `--paradata-dir`                                     | `<FOLDER_RESULTS>/paradata`        | where the paradata file is written; unset, `$PARADATA_DIR`      |
 
 The record is opt-in and a no-op unless an output path or directory is set, on the command line or in the config.
 `-f` with `--document-json-out-dir` writes `<doc_id>.document.json` there (its baseline from `--document-json-dir`);

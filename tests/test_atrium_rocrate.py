@@ -549,3 +549,382 @@ def test_every_current_program_has_its_own_repository_and_predecessors_keep_thei
     for program, slug in expect.items():
         assert rc.REPO_URLS[program] == f"https://github.com/ufal/{slug}", program
         assert rc._repository(program + "-api", {}) == f"https://github.com/ufal/{slug}", program
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# The job crate and the merge (atrium-project#84 Q23)
+# ──────────────────────────────────────────────────────────────────────────────
+
+_RECORD = rc.RECORD_DISTRIBUTION
+
+
+def _sha(char):
+    return char * 128
+
+
+def _entry(name, char, stored=True, fields=None):
+    entry = {"name": name, "sha512": _sha(char), "stored": stored}
+    if fields is not None:
+        entry["record_fields"] = fields
+    return entry
+
+
+def _run(program, n, inputs, outputs, *, minute=0, config=None, status="completed"):
+    """A paradata 3.0 record of one run of `program`, started at 10:<minute>."""
+    return {
+        "schema_version": "3.0",
+        "program": program,
+        "tool_version": "1.0.0",
+        "docker_image": "ghcr.io/ufal/atrium-{}-api:1.0.0".format(program.replace("-api", "")),
+        "python_version": "3.11.15",
+        "run_id": "261209-10{:02d}00".format(minute),
+        "run_uuid": "urn:uuid:00000000-0000-4000-8000-{:012d}".format(n),
+        "action_status": status,
+        "error": "it broke" if status == "failed" else None,
+        "start_time": "2026-12-09T10:{:02d}:00+00:00".format(minute),
+        "end_time": "2026-12-09T10:{:02d}:30+00:00".format(minute),
+        "config": config if config is not None else {"script": program},
+        "inputs": inputs,
+        "outputs": outputs,
+        "components": [],
+        "limits": [],
+    }
+
+
+@pytest.fixture
+def chain():
+    """digital-convert (docproc, stored) -> ocr-postprocess (record v1) -> page-classification (v2)
+    -> nlp-enrich (v3 and TEITOK) -> keyword-extract (v4), each with a command line's file beside."""
+    return [
+        _run("digital-convert", 1, [_entry("original", "0")], [_entry("atr/docproc-json", "1")], minute=1),
+        _run("ocr-postprocess", 2, [_entry("atr/docproc-json", "1")], [_entry(_RECORD, "2", fields={"lines": ["text"]})], minute=2),
+        _run(
+            "page-classification",
+            3,
+            [_entry(_RECORD, "2"), _entry("C-1-1.png", "a", stored=False)],
+            [_entry(_RECORD, "3", fields={"pages": ["category"]}), _entry("top3.csv", "b", stored=False)],
+            minute=3,
+        ),
+        _run("nlp-enrich", 4, [_entry(_RECORD, "3")], [_entry(_RECORD, "4", fields={"entities": ["surface"]}), _entry("atr/teitok-xml", "5")], minute=4),
+        _run("keyword-extract", 5, [_entry(_RECORD, "4")], [_entry(_RECORD, "6", fields={"keywords": ["term"]})], minute=5),
+    ]
+
+
+def _mentions(crate):
+    return [m["@id"] for m in _by_id(crate)[rc.ROOT_ID].get("mentions", [])]
+
+
+def _uuid(n):
+    return "urn:uuid:00000000-0000-4000-8000-{:012d}".format(n)
+
+
+class TestJobCrate:
+    def test_a_new_job_crate_is_a_crate_with_no_run(self):
+        job = rc.job_crate("C-1")
+        root = _by_id(job)[rc.ROOT_ID]
+        assert job["@graph"][0]["@id"] == rc.METADATA_FILENAME and "mentions" not in root
+        assert root["identifier"] == {"@id": "#doc_id"} and rc.doc_id_of(job) == "C-1"
+        assert root["license"] == {"@id": rc.NO_LICENCE_ID} and rc.verify_job_crate(job) == []
+
+    def test_a_service_adds_to_its_own_block_and_to_no_other(self, chain):
+        job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])
+        assert list(rc.blocks_of(job)) == ["ocr-postprocess"]
+        with pytest.raises(rc.JobConflict, match="cannot go into the block"):
+            rc.put_block(job, "ocr-postprocess", [chain[2]])
+        after = rc.put_block(job, "page-classification", [rc.action_from_paradata(chain[2])])
+        assert rc.check_update(job, after, "page-classification") == []
+        assert rc.blocks_of(after)["ocr-postprocess"] == rc.blocks_of(job)["ocr-postprocess"]
+
+    def test_a_service_and_its_command_line_share_a_block(self, chain):
+        service_run = dict(chain[2], program="page-classification-api")
+        assert rc.service_of(service_run) == rc.service_of(chain[2]) == "page-classification"
+
+    def test_the_file_is_a_function_of_its_blocks(self, chain):
+        job = rc.job_crate("C-1")
+        for run in chain:
+            job = rc.put_block(job, rc.service_of(run), [run])
+        again = rc.job_crate("C-1")
+        for run in reversed(chain):
+            again = rc.put_block(again, rc.service_of(run), [rc.action_from_paradata(run)])
+        assert rc.to_json(job) == rc.to_json(again)
+        assert _mentions(job) == [_uuid(n) for n in range(1, 6)]  # oldest first
+
+    def test_an_edit_outside_put_block_is_found(self, chain):
+        job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])
+        edited = json.loads(rc.to_json(job))
+        _by_id(edited)[_uuid(2)]["endTime"] = "2026-12-09T23:00:00+00:00"
+        assert any("not the rendering" in p for p in rc.verify_job_crate(edited))
+        assert rc.verify_job_crate({"name": "x"}) == ["not an RO-Crate: no @graph"]
+
+    def test_check_update_names_a_changed_block_and_a_changed_document(self, chain):
+        job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])
+        other = rc.put_block(job, "nlp-enrich", [chain[3]])
+        assert any("block of 'nlp-enrich' changed" in p for p in rc.check_update(job, other, "ocr-postprocess"))
+        moved = rc.job_crate("C-2", rc.blocks_of(job))
+        assert any("document id changed" in p for p in rc.check_update(job, moved, "ocr-postprocess"))
+
+    def test_a_pipeline_run_takes_the_place_of_its_stages_in_any_order(self, chain):
+        stage_a = _run("nlp-enrich", 11, [_entry(_RECORD, "3")], [_entry("C-1.conllu", "c", stored=False)], minute=4, config={"script": "a"})
+        stage_b = _run("nlp-enrich", 12, [_entry("C-1.conllu", "c", stored=False)], [_entry(_RECORD, "4", fields={"entities": ["surface"]})], minute=5, config={"script": "b"})
+        merged = dict(
+            _run("nlp-enrich", 13, [], [], minute=4),
+            record_type=rc.PIPELINE_RUN,
+            pipeline="nlp-enrich",
+            pipeline_stages=[dict(stage_a, order=1), dict(stage_b, order=2)],
+        )
+        merged.pop("program")
+        merged.pop("inputs")
+        merged.pop("outputs")
+        orders = ([stage_a, stage_b, merged], [merged, stage_b, stage_a], [stage_a, merged, stage_b])
+        crates = []
+        for order in orders:
+            job = rc.job_crate("C-1")
+            for run in order:
+                job = rc.put_block(job, "nlp-enrich", [run])
+            crates.append(rc.to_json(job))
+        assert len(set(crates)) == 1
+        (record,) = rc.blocks_of(json.loads(crates[0]))["nlp-enrich"]
+        # Its own inputs and outputs, from its stages (atrium_paradata.pipeline_io): the CoNLL-U was internal.
+        assert [(e["name"], e["sha512"][0]) for e in record["inputs"]] == [(_RECORD, "3")]
+        assert [(e["name"], e["sha512"][0]) for e in record["outputs"]] == [(_RECORD, "4")]
+
+    @pytest.mark.parametrize("policy,kept", [("replace", 21), ("keep", 2)])
+    def test_a_rerun_of_a_step_on_the_same_inputs_follows_the_policy(self, chain, policy, kept):
+        rerun = dict(chain[1], run_uuid=_uuid(21), start_time="2026-12-09T11:00:00+00:00", end_time="2026-12-09T11:00:30+00:00")
+        for order in ([chain[1], rerun], [rerun, chain[1]]):
+            job = rc.job_crate("C-1")
+            for run in order:
+                job = rc.put_block(job, "ocr-postprocess", [run], on_rerun=policy)
+            assert [r["run_uuid"] for r in rc.blocks_of(job)["ocr-postprocess"]] == [_uuid(kept)]
+
+    def test_a_rerun_under_fail_is_refused_and_the_policy_comes_from_the_environment(self, chain, monkeypatch):
+        job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])
+        monkeypatch.setenv(rc.ENV_JOB_ON_RERUN, "fail")
+        with pytest.raises(rc.JobRerun):
+            rc.put_block(job, "ocr-postprocess", [dict(chain[1], run_uuid=_uuid(21))])
+        # Another step, or other inputs, is no re-run.
+        other = dict(chain[1], run_uuid=_uuid(22), config={"script": "score"})
+        assert len(rc.blocks_of(rc.put_block(job, "ocr-postprocess", [other]))["ocr-postprocess"]) == 2
+
+    def test_one_run_twice_is_added_once_and_one_id_with_two_contents_is_refused(self, chain):
+        job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1], chain[1]])
+        assert len(rc.blocks_of(job)["ocr-postprocess"]) == 1
+        with pytest.raises(rc.JobConflict, match="different contents"):
+            rc.put_block(job, "ocr-postprocess", [dict(chain[1], tool_version="9.9.9")])
+        with pytest.raises(rc.JobConflict, match="already in the block"):
+            rc.put_block(job, "nlp-enrich", [dict(chain[3], run_uuid=_uuid(2))])
+
+    def test_an_action_its_record_does_not_describe_or_a_run_without_its_id_is_refused(self, chain):
+        action = rc.action_from_paradata(chain[1])
+        with pytest.raises(rc.JobConflict, match="not the one its paradata record describes"):
+            rc.put_block(rc.job_crate(), "ocr-postprocess", [dict(action, name="renamed")])
+        with pytest.raises(rc.JobConflict, match="run_uuid"):
+            rc.put_block(rc.job_crate(), "ocr-postprocess", [dict(chain[1], run_uuid="")])
+
+    def test_the_job_crate_feeds_the_document_crate(self, chain, record):
+        job = rc.job_crate("C-1")
+        for run in chain:
+            job = rc.put_block(job, rc.service_of(run), [run])
+        crate = rc.document_crate(record, job=job)
+        assert {_uuid(n) for n in range(1, 6)} <= set(_mentions(crate))
+        assert len(rc.job_actions(job)) == 5 and all(not rc.action_problems(a) for a in rc.job_actions(job))
+
+    def test_a_file_is_created_locked_and_written_whole(self, chain, tmp_path):
+        path = tmp_path / "jobs" / "C-1.job.json"
+        rc.add_to_job_file(str(path), [chain[1]], doc_id="C-1")
+        rc.add_to_job_file(str(path), [rc.action_from_paradata(chain[2])])
+        job = json.loads(path.read_text(encoding="utf-8"))
+        assert rc.doc_id_of(job) == "C-1" and sorted(rc.blocks_of(job)) == ["ocr-postprocess", "page-classification"]
+        assert sorted(p.name for p in path.parent.iterdir()) == [".C-1.job.json.lock", "C-1.job.json"]
+        path.write_text(path.read_text(encoding="utf-8").replace("ATRIUM job crate", "A job crate"), encoding="utf-8")
+        with pytest.raises(rc.JobConflict, match="not a job crate"):
+            rc.add_to_job_file(str(path), [chain[3]])
+
+    def test_a_command_line_run_joins_the_job_crate_the_environment_names(self, tmp_path, monkeypatch):
+        import atrium_paradata
+
+        job = tmp_path / "C-1.job.json"
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB", str(job))
+        logger = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=str(tmp_path / "pd"), version="1.0.0")
+        logger.add_input("atr/docproc-json", b"{}")
+        logger.add_output(_RECORD, b"{}", record_fields={"lines": ["text"]})
+        logger.finalize()
+        (record,) = rc.blocks_of(json.loads(job.read_text(encoding="utf-8")))["ocr-postprocess"]
+        assert record == json.loads(json.dumps(logger.record))
+        # A run that cannot join fails the step.
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB_ON_RERUN", "fail")
+        again = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=None, version="1.0.0")
+        again.add_input("atr/docproc-json", b"{}")
+        with pytest.raises(RuntimeError, match="cannot join the job crate"):
+            again.finalize()
+
+    def test_a_merged_pipeline_run_names_its_own_inputs_and_outputs_and_replaces_its_stages(self, tmp_path, monkeypatch):
+        import atrium_paradata
+
+        job = tmp_path / "C-1.job.json"
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB", str(job))
+        paths = []
+        for script, read, wrote in (("one", ("in.txt", b"a"), ("mid.tsv", b"b")), ("two", ("mid.tsv", b"b"), ("out.tsv", b"c"))):
+            logger = atrium_paradata.ParadataLogger("nlp-enrich", {"script": script}, paradata_dir=str(tmp_path / "pd"), version="1.0.0")
+            logger.add_input(read[0], read[1], stored=False)
+            logger.add_output(wrote[0], wrote[1], stored=False)
+            paths.append(logger.finalize())
+        assert len(rc.blocks_of(json.loads(job.read_text(encoding="utf-8")))["nlp-enrich"]) == 2
+        out = atrium_paradata.merge_run_paradata(paths, str(tmp_path / "pd" / "run_pipeline-run.json"), pipeline="nlp-enrich")
+        merged = json.loads(open(out, encoding="utf-8").read())
+        assert [e["name"] for e in merged["inputs"]] == ["in.txt"] and [e["name"] for e in merged["outputs"]] == ["out.tsv"]
+        (record,) = rc.blocks_of(json.loads(job.read_text(encoding="utf-8")))["nlp-enrich"]
+        assert record["run_uuid"] == merged["run_uuid"]
+
+    def test_pipeline_io_joins_the_record_fields_and_keeps_the_last_version(self):
+        import atrium_paradata
+
+        stages = [
+            {"order": 1, "inputs": [_entry(_RECORD, "1")], "outputs": [_entry(_RECORD, "2", fields={"pages": ["a"]}), _entry("x.tsv", "7", False)]},
+            {"order": 2, "inputs": [_entry(_RECORD, "2"), _entry("x.tsv", "7", False)], "outputs": [_entry(_RECORD, "3", fields={"pages": ["b"], "lines": ["c"]})]},
+        ]
+        inputs, outputs = atrium_paradata.pipeline_io(stages)
+        assert inputs == [_entry(_RECORD, "1")]
+        assert outputs == [_entry(_RECORD, "3", fields={"pages": ["a", "b"], "lines": ["c"]})]
+
+
+class TestMerge:
+    def _merge(self, runs, **options):
+        return rc.merge_job(runs, doc_id="C-1", **options)
+
+    def test_each_distribution_gets_its_chain_in_order(self, chain):
+        result = self._merge(chain)
+        assert sorted(result["paradata"]) == ["atr/docproc-json", "atr/teitok-xml", _RECORD]
+        record = result["paradata"][_RECORD]
+        assert _mentions(record) == [_uuid(n) for n in (2, 3, 4, 5)]
+        assert _by_id(record)[rc.ROOT_ID]["about"] == {"@id": "#{}@{}".format(_RECORD, _sha("6")[:16])}
+        assert _mentions(result["paradata"]["atr/teitok-xml"]) == [_uuid(4)]
+        assert _mentions(result["paradata"]["atr/docproc-json"]) == [_uuid(1)]  # stored: its own paradata
+
+    def test_merging_gives_the_bytes_of_accumulating_whatever_the_order(self, chain):
+        job = rc.job_crate("C-1")
+        for run in chain:
+            job = rc.put_block(job, rc.service_of(run), [run])
+        assert rc.to_json(self._merge(list(reversed(chain)))["job"]) == rc.to_json(job)
+        mixed = self._merge([rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])] + chain[:1] + [rc.action_from_paradata(r) for r in chain[2:]])
+        assert rc.to_json(mixed["job"]) == rc.to_json(job)
+        assert {k: rc.to_json(v) for k, v in mixed["paradata"].items()} == {k: rc.to_json(v) for k, v in self._merge(chain)["paradata"].items()}
+
+    def test_a_distributions_paradata_name_distributions_only_unless_all_is_asked(self, chain):
+        record = self._merge(chain)["paradata"][_RECORD]
+        names = {e.get("name") for e in record["@graph"] if e.get("sha512")}
+        assert "C-1-1.png" not in names and "top3.csv" not in names
+        assert "C-1-1.png" not in rc.to_json(record)  # nor in the paradata record it carries
+        everything = self._merge(chain, projection="all")["paradata"][_RECORD]
+        assert "C-1-1.png" in {e.get("name") for e in everything["@graph"]}
+        assert "C-1-1.png" in rc.to_json(self._merge(chain)["job"])  # the job crate keeps every file
+
+    def test_an_unstored_output_belongs_where_it_is_read(self, chain):
+        chain[0]["outputs"] = [_entry("atr/docproc-json", "1", stored=False)]
+        result = self._merge(chain)
+        assert "atr/docproc-json" not in result["paradata"]
+        assert _mentions(result["paradata"][_RECORD]) == [_uuid(n) for n in (1, 2, 3, 4, 5)]
+
+    def test_store_names_what_is_stored(self, chain):
+        result = self._merge(chain, stored={_RECORD: _sha("6")})
+        assert sorted(result["paradata"]) == [_RECORD]
+        assert _mentions(result["paradata"][_RECORD])[0] == _uuid(1)  # the docproc is not stored, so it joins
+
+    def test_a_step_feeding_nothing_stored_stays_in_the_job_crate(self, chain):
+        side = _run("translator", 6, [_entry("metadata", "8")], [_entry("metadata-en", "9", stored=False)], minute=6)
+        result = self._merge(chain + [side])
+        assert "metadata-en" not in result["paradata"] and _uuid(6) in _mentions(result["job"])
+        assert all(_uuid(6) not in _mentions(c) for c in result["paradata"].values())
+
+    def test_an_unchanged_write_is_no_write(self, chain):
+        echo = _run("keyword-extract", 7, [_entry(_RECORD, "6")], [_entry(_RECORD, "6", fields={"keywords": []})], minute=7, config={"script": "again"})
+        assert _mentions(self._merge(chain + [echo])["paradata"][_RECORD]) == [_uuid(n) for n in (2, 3, 4, 5)]
+
+    def test_every_problem_is_listed_at_once(self, chain):
+        fork = _run("translator", 8, [_entry(_RECORD, "3")], [_entry(_RECORD, "7", fields={"x": ["y"]})], minute=8)
+        twice = _run("nlp-enrich", 9, [_entry(_RECORD, "2")], [_entry(_RECORD, "4", fields={"entities": ["surface"]})], minute=9)
+        batch = _run("keyword-extract", 10, [_entry(_RECORD, "4"), _entry(_RECORD, "3")], [_entry(_RECORD, "a", fields={"k": ["v"]})], minute=10, config={"script": "batch"})
+        failed = _run("page-classification", 14, [_entry(_RECORD, "6")], [], minute=11, status="failed", config={"script": "p"})
+        with pytest.raises(rc.MergeError) as exc:
+            self._merge(chain + [fork, twice, batch, failed], expect=["translator", "digital-convert", "galaxy"])
+        text = "\n".join(exc.value.problems)
+        for expected in ("forks", "written twice", "read 2 versions", "the run failed", "no run of galaxy"):
+            assert expected in text, expected
+        assert "no run of translator" not in text
+
+    def test_a_stored_version_must_end_a_chain_a_step_wrote(self, chain):
+        for stored, expected in (({_RECORD: _sha("f")}, "written by no step"), ({_RECORD: _sha("4")}, "not the end of its chain")):
+            with pytest.raises(rc.MergeError, match=expected):
+                self._merge(chain, stored=stored)
+
+    def test_two_current_versions_are_a_broken_chain(self, chain):
+        stray = _run("ocr-postprocess", 15, [_entry("atr/docproc-json", "e")], [_entry(_RECORD, "d", fields={"lines": ["text"]})], minute=12, config={"script": "other"})
+        with pytest.raises(rc.MergeError, match="broken chain"):
+            self._merge(chain + [stray])
+
+    def test_an_incomplete_action_and_two_documents_are_problems(self, chain):
+        chain[1]["tool_version"] = ""
+        job = rc.job_crate("C-2")
+        with pytest.raises(rc.MergeError) as exc:
+            self._merge(chain + [job])
+        text = "\n".join(exc.value.problems)
+        assert "version is not recorded" in text and "different documents" in text
+
+    def test_the_full_check_applies_the_merge_rules(self, chain):
+        job = rc.job_crate("C-1")
+        for run in chain:
+            job = rc.put_block(job, rc.service_of(run), [run])
+        assert rc.verify_job_crate(job, full=True) == []
+        assert rc.verify_job_crate(job, full=True, expect=["translator"]) == ["no run of translator (expected)"]
+
+    def test_write_job_writes_the_views_asked_for(self, chain, tmp_path):
+        result = self._merge(chain)
+        paths = rc.write_job(result, str(tmp_path))
+        assert sorted(os.path.relpath(p, tmp_path) for p in paths) == sorted(
+            os.path.join(*parts, rc.METADATA_FILENAME)
+            for parts in (["job"], ["paradata", "atr", "docproc-json"], ["paradata", "atr", "teitok-xml"], ["paradata", "atrium", "document-json"])
+        )
+        assert rc.write_job(result, str(tmp_path / "only"), views=["paradata"])[0].startswith(str(tmp_path / "only" / "paradata"))
+
+
+class TestJobCli:
+    def _files(self, tmp_path, runs):
+        paths = []
+        for n, run in enumerate(runs):
+            path = tmp_path / "runs" / "{}.json".format(n)
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps(run), encoding="utf-8")
+            paths.append(str(path))
+        return paths
+
+    def test_init_add_check_verify_and_merge_agree(self, chain, tmp_path, capsys):
+        job, runs = str(tmp_path / "job.json"), self._files(tmp_path, chain)
+        assert rc._cli(["--job", job, "--job-init", "--doc-id", "C-1"]) == 0
+        assert rc._cli(["--job", job, "--job-init"]) == 1  # never overwritten
+        assert rc._cli(["--job", job, "--job-add"] + runs[:2]) == 0
+        before = tmp_path / "before.json"
+        before.write_text(open(job, encoding="utf-8").read(), encoding="utf-8")
+        assert rc._cli(["--job", job, "--job-add"] + runs[2:]) == 0
+        assert rc._cli(["--job", job, "--job-check"]) == 0
+        assert rc._cli(["--job", job, "--job-check", "--before", str(before), "--service", "ocr-postprocess"]) == 1
+        assert rc._cli(["--job", job, "--job-verify", "--expect", "nlp-enrich"]) == 0
+        assert rc._cli(["--merge"] + runs + ["--doc-id", "C-1", "--out-dir", str(tmp_path / "out")]) == 0
+        assert (tmp_path / "out" / "job" / rc.METADATA_FILENAME).read_text(encoding="utf-8") == open(job, encoding="utf-8").read()
+        assert rc._cli(["--merge", "--job", job, "--out-dir", str(tmp_path / "out2"), "--views", "paradata"]) == 0
+        assert not (tmp_path / "out2" / "job").exists()
+
+    def test_a_hand_edit_or_a_broken_chain_exits_1_with_the_problems_on_stderr(self, chain, tmp_path, capsys):
+        job, runs = str(tmp_path / "job.json"), self._files(tmp_path, chain)
+        assert rc._cli(["--job", job, "--job-add"] + runs) == 0
+        text = open(job, encoding="utf-8").read()
+        edited = text.replace("atrium-ocr-postprocess run", "atrium-ocr-postprocess job", 1)
+        assert edited != text
+        open(job, "w", encoding="utf-8").write(edited)
+        capsys.readouterr()
+        assert rc._cli(["--job", job, "--job-check"]) == 1
+        assert "not the rendering of its blocks" in capsys.readouterr().err
+        store = tmp_path / "stored.json"
+        store.write_bytes(b"not the record any step wrote")
+        assert rc._cli(["--merge"] + runs + ["--store", "{}={}".format(_RECORD, store), "--out-dir", str(tmp_path / "o")]) == 1
+        assert "written by no step" in capsys.readouterr().err
+        assert not (tmp_path / "o").exists()  # fail-fast: nothing written

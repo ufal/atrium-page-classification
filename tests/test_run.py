@@ -96,6 +96,27 @@ def test_the_paradata_of_best_name_the_five_ensemble_revisions(tmp_path, monkeyp
     assert record["config"]["base_model"] == ",".join(REVISION_BEST_MODELS.values())
 
 
+def test_paradata_dir_is_the_flag_else_the_environment_else_the_results_folder(tmp_path, monkeypatch):
+    """atrium-project#84: the E2E and a pipeline say where the paradata go, as every other tool's CLI does."""
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("PARADATA_DIR", str(tmp_path / "from-env"))
+    assert main(["-d", str(tmp_path / "empty"), "--no-inner", "--paradata-dir", str(tmp_path / "from-flag")]) == 0
+    assert len(list((tmp_path / "from-flag").glob("*_page-classification.json"))) == 1
+    assert main(["-d", str(tmp_path / "empty"), "--no-inner"]) == 0
+    assert len(list((tmp_path / "from-env").glob("*_page-classification.json"))) == 1
+    assert not (tmp_path / "result" / "paradata").exists() or not list((tmp_path / "result" / "paradata").glob("*.json"))
+    # With ATRIUM_PARADATA_JOB set, the run also joins that job crate, in page-classification's block.
+    job = tmp_path / "C-1.job.json"
+    monkeypatch.setenv("ATRIUM_PARADATA_JOB", str(job))
+    assert main(["-d", str(tmp_path / "empty"), "--no-inner"]) == 0
+    import atrium_rocrate
+
+    assert list(atrium_rocrate.blocks_of(json.loads(job.read_text(encoding="utf-8")))) == ["page-classification"]
+
+
 def test_build_parser_defaults_follow_config():
     """build_parser derives its defaults from setup/config.txt."""
     config = _config()

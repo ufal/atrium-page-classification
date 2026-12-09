@@ -14,6 +14,8 @@ That holds only if, in every repository:
 * every primary endpoint's 200 is a named model, every error response is the ``ErrorBody``
   (§4.4), FastAPI's own ``HTTPValidationError`` — not the body the services send — is gone, and
   the operationIds are the route names a generated client's methods are named after;
+* an operation that answers with the call's ``paradata`` takes and returns the document's job crate
+  as ``paradata_job`` (atrium-project#84 Q23);
 * the reason-code registry and the record schema are published with it, and ``/info``
   ``openapi_sha256`` is the digest of the committed spec, so a deployed image can be checked;
 * real responses conform to the PUBLISHED schema, not only to the models it came from.
@@ -261,6 +263,45 @@ def test_the_record_schema_is_the_vendored_one(entry):
     assert "$defs" not in schemas["AtriumDocument"] and "$id" not in schemas["AtriumDocument"]
     for name in record.get("$defs", {}):
         assert f"AtriumDocument_{name}" in schemas, f"$defs/{name} was not hoisted"
+
+
+def _resolve(spec, schema):
+    """A schema with its top-level ``$ref`` followed into ``components/schemas``."""
+    while isinstance(schema, dict) and "$ref" in schema:
+        schema = spec.get("components", {}).get("schemas", {}).get(schema["$ref"].rsplit("/", 1)[-1], {})
+    return schema or {}
+
+
+def _properties(spec, schema):
+    """The property names of a (resolved) object schema, through an ``allOf``/``anyOf`` of objects."""
+    schema = _resolve(spec, schema)
+    names = set(schema.get("properties", {}))
+    for key in ("allOf", "anyOf", "oneOf"):
+        for part in schema.get(key, []):
+            names |= _properties(spec, part)
+    return names
+
+
+@pytest.mark.parametrize("entry", SERVICES, ids=IDS)
+def test_every_operation_returning_paradata_takes_and_returns_the_job_crate(entry):
+    """atrium-project#84 Q23: an operation whose JSON answer carries the call's ``paradata`` takes the
+    document's job crate as ``paradata_job`` (a form part or a JSON member) and returns it as
+    ``paradata_job``, with its run added to the service's own block (``atrium_service.job_with_action``).
+    A deprecated operation is left as it is."""
+    spec = _committed(entry)
+    missing = []
+    for path, method, operation in _operations(spec):
+        if not isinstance(operation, dict) or operation.get("deprecated"):
+            continue
+        answer = operation.get("responses", {}).get("200", {}).get("content", {}).get("application/json", {})
+        if "paradata" not in _properties(spec, answer.get("schema")):
+            continue
+        if "paradata_job" not in _properties(spec, answer.get("schema")):
+            missing.append(f"{method.upper()} {path}: the 200 model has no paradata_job")
+        bodies = operation.get("requestBody", {}).get("content", {})
+        if not any("paradata_job" in _properties(spec, body.get("schema")) for body in bodies.values()):
+            missing.append(f"{method.upper()} {path}: the request takes no paradata_job")
+    assert not missing, "operations returning paradata without the job crate:\n  " + "\n  ".join(missing)
 
 
 # ── real responses against the published schema ───────────────────────────────────────────

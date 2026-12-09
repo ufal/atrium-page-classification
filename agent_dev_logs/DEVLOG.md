@@ -9,8 +9,8 @@
 > not released; then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `f8bf6ff`: the research split (#89)
 > and its docs commit, unreleased until 2.1.0-beta; `vit` (the default branch) = `fa3d408` (#89) catches up with the
 > release pull request; `master` is `1e80e7a`. `research` holds the experiments and takes the files `test` updated by
-> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-06 (before 2.1.0-beta: the
-> moved parts named with links; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23: the job crate through the service, `--paradata-dir`; not
+> pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1417,3 +1417,22 @@ Documentation only; no code, test or configuration change.
 * **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
   for `v2.1.0-beta`.
 * **Not pushed.**
+
+## 2026-12-09 — atrium-project#84 Q23: the job crate through the service; `--paradata-dir`
+* **Asked (the user, 12-08/09):** the hub's job crate (one block per service; the merge into
+  `paradata/<distribution>`) needs every service operation that returns paradata to take and return it.
+* **Done (not pushed):**
+  * The shared modules are re-vendored from the hub's #84 Q23 commit.
+  * `/predict_image` and `/predict_document` take `paradata_job` (a form part, read and checked before any model
+    runs) and return it with the call's run in page-classification's block. A part that is not a job crate is refused
+    with 422 `invalid_paradata_job`, and a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` with 409.
+    `service/openapi.json` is re-exported.
+  * `run.py --paradata-dir`: the flag, else `$PARADATA_DIR`, else `<FOLDER_RESULTS>/paradata` (the E2E needed it).
+    With `ATRIUM_PARADATA_JOB` set, a run also joins that job crate.
+  * `.env.example` documents `ATRIUM_PARADATA_JOB`, `ATRIUM_PARADATA_JOB_ON_RERUN` and `PARADATA_DIR`.
+  * Docs: `service/README.md` (the field, the errors, the setting), `docs/reference/cli.md`,
+    `docs/reference/paradata.md`, `docs/usage.md`, and the CONTRIBUTING `v2.1.0-beta` row.
+* **Tests:** `TestParadataJob` in `tests/test_service_document_json.py`, and a `--paradata-dir` test in
+  `tests/test_run.py`. The fast lane gives 639 passed, 11 skipped. The vendored `test_openapi_contract.py` rule
+  passes, and fails on the old routes.
+* **Not pushed;** the pins move after the hub merges.
