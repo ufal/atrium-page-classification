@@ -107,7 +107,9 @@ def test_paradata_dir_is_the_flag_else_the_environment_else_the_results_folder(t
     assert len(list((tmp_path / "from-flag").glob("*_page-classification.json"))) == 1
     assert main(["-d", str(tmp_path / "empty"), "--no-inner"]) == 0
     assert len(list((tmp_path / "from-env").glob("*_page-classification.json"))) == 1
-    assert not (tmp_path / "result" / "paradata").exists() or not list((tmp_path / "result" / "paradata").glob("*.json"))
+    assert not (tmp_path / "result" / "paradata").exists() or not list(
+        (tmp_path / "result" / "paradata").glob("*.json")
+    )
     # With ATRIUM_PARADATA_JOB set, the run also joins that job crate, in page-classification's block.
     job = tmp_path / "C-1.job.json"
     monkeypatch.setenv("ATRIUM_PARADATA_JOB", str(job))
