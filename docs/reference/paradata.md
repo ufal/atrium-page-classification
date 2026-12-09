@@ -11,8 +11,10 @@ written by the `ParadataLogger` of [atrium_paradata.py](../../atrium_paradata.py
 tools, and driven by this repository's [para_config.txt](../../setup/para_config.txt).
 
 * **One file per run,** named `YYMMDD-HHmmss-<8 hex>_page-classification.json`, written at the end of the run into
-  `paradata/` under the run's output folder (`[OUTPUT] FOLDER_RESULTS`, so `./result/paradata` by default and
-  `./data/output/paradata` under Docker Compose), so that the paradata travels with the data it describes. The
+  `--paradata-dir`, else `$PARADATA_DIR`, else `paradata/` under the run's output folder (`[OUTPUT] FOLDER_RESULTS`,
+  so `./result/paradata` by default and `./data/output/paradata` under Docker Compose), so that the paradata travels
+  with the data it describes. With `ATRIUM_PARADATA_JOB` naming a job crate, the run is also added to
+  page-classification's block of it (atrium-project#84; the hub's `docs/rocrate_export.md` §5.4). The
   logs of the two sample runs over `small_data_samples/` (one model, and the `--best` ensemble) are committed in
   `result/paradata/`, beside the tables they wrote ([result/README.md](../../result/README.md)). The logs of the
   2026-10-22 evaluation runs predate paradata 3.0 and carried a calculated licence; git history up to

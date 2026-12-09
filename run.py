@@ -204,6 +204,16 @@ def build_parser(config):
         help="Output directory for batch records.",
     )
     parser.add_argument(
+        "--paradata-dir",
+        type=str,
+        default=None,
+        help=(
+            "Where the run's paradata file is written: this flag, else $PARADATA_DIR, else "
+            "<FOLDER_RESULTS>/paradata (atrium-project#84). With ATRIUM_PARADATA_JOB set, the run is also "
+            "added to that job crate."
+        ),
+    )
+    parser.add_argument(
         "--strict-document-json",
         action=argparse.BooleanOptionalAction,
         default=config_strict_document_json,
@@ -350,7 +360,7 @@ def main(argv=None):
     _paradata_logger = ParadataLogger(
         program="page-classification",
         config=_paradata_cfg,
-        paradata_dir=str(output_dir / "paradata"),
+        paradata_dir=args.paradata_dir or os.environ.get("PARADATA_DIR") or str(output_dir / "paradata"),
         output_types=["csv"],
         config_dir=str(cur / "setup"),
     )

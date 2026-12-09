@@ -30,6 +30,12 @@ WHAT IT PRODUCES
   the controlled terms — no descriptor, no root, no block entities.
 * ``run_crate(records)`` — one pipeline run over several records, referencing their crates.
 * ``wrap_fragment(fragment)`` — a fragment under a stub root, which is how a fragment is validated.
+* ``job_crate(doc_id, blocks)`` / ``put_block(crate, service, runs)`` — the job crate (atrium-project#84
+  Q23): one document's runs, one block per service, which only that service writes; the rest of the
+  file is derived from the blocks (``verify_job_crate()``, ``check_update()``).
+* ``merge_job(sources)`` — job crates, paradata records and returned actions, merged into the job
+  crate and the paradata of each stored distribution (``paradata/<distribution>``, contract §6/§8),
+  or a ``MergeError`` listing every problem. ``write_job()`` writes both.
 
 A crate root names a licence only when its caller asserts one (``license=``): the rights in a
 document are the archive's to state (contract §8, layer 1), and the tools assert none (D2). Without
@@ -66,13 +72,27 @@ identifier is the ``run_uuid`` its paradata carry — nothing is minted here.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 try:
     import atrium_vocab
@@ -833,6 +853,7 @@ def document_crate(
     *,
     paradata: Paradata = None,
     actions: Sequence[Mapping[str, Any]] = (),
+    job: Optional[Mapping[str, Any]] = None,
     name: Optional[str] = None,
     description: Optional[str] = None,
     fragment: bool = False,
@@ -844,8 +865,9 @@ def document_crate(
     `record` is a parsed `<doc_id>.document.json` (record schema 2.0: content only). The runs
     come from `paradata` (paradata 3.0 records, as `ParadataLogger.record` has them; each becomes
     its action through `action_from_paradata()`) and/or `actions` (CreateActions as the services
-    returned them). Each action names what it read and wrote by distribution and SHA-512, and the
-    record's result names the blocks and fields written — the record itself carries no stamps.
+    returned them) and/or `job` (a job crate: its runs, `job_actions()`). Each action names what it
+    read and wrote by distribution and SHA-512, and the record's result names the blocks and fields
+    written — the record itself carries no stamps.
     Without runs the crate is still complete, just silent about how the record was made.
 
     **Not AMČR's archival crate.** AMČR builds that one; its root is the whole AMČR record and
@@ -860,6 +882,8 @@ def document_crate(
     """
     doc_id = str(record.get("doc_id") or "")
     run_actions = [dict(a) for a in actions] + [action_from_paradata(pd) for pd in _paradata_records(paradata)]
+    if job:
+        run_actions += job_actions(job)
 
     graph: List[Dict[str, Any]] = []
     root: Dict[str, Any] = _prune(
@@ -1290,6 +1314,670 @@ def write_crate(crate: Dict[str, Any], out_dir: str) -> str:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# The job crate: every step's run on one document, in per-service blocks (#84 Q23)
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# One document's runs, gathered in one RO-Crate 1.2 / Process Run Crate 0.5 file while the job
+# runs. Each service's runs form its BLOCK, and only that service writes it. A block holds the runs'
+# paradata records: each `CreateAction` is `action_from_paradata()` of its record, which every
+# service already returns as `paradataRecord`. So a block is lossless, and the rest of the file is a
+# FRAME derived from the blocks: the descriptor, the root, the profile, `#no-licence-asserted`, the
+# document's identifier, the tools, and the version entities `#<name>@<sha16>`. The file is a
+# function of its blocks, rendered again on every write:
+#
+#   * `put_block()` is the only write: it adds a service's runs to its own block and refuses
+#     another service's;
+#   * `check_update()` shows that an edit touched one block and left every other one equal;
+#   * `verify_job_crate()` shows that the file is its own rendering and that no run sits in two
+#     blocks; with `full=True` it applies the merge's rules too.
+#
+# These checks catch an edit made outside this code, not a hostile writer: nothing is signed.
+#
+# `merge_job()` turns the runs into what AMČR stores, one crate per distribution
+# (`paradata/<distribution>`, contract §6/§8), whatever route built the job crate: created first
+# and filled run by run, merged at the end from the run files and returned actions, or a mix of
+# the two. Every route gives the same bytes, because the result is a function of the set of runs.
+
+#: AMČR's distribution names (contract §6, atrium-project#84). A distribution's paradata names
+#: these only; a command line's files (a page image, a table, a CoNLL-U file) stay in the job crate.
+AMCR_DISTRIBUTIONS: Tuple[str, ...] = (
+    "original",
+    "atr/docproc-json",
+    "atrium/document-json",
+    "atr/teitok-xml",
+    "metadata",
+    "metadata-en",
+    "rendered-pdf",
+)
+
+#: What `put_block()` does with a run when the service's block already holds a run of the same step
+#: on the same inputs: `replace` keeps the later one (by end time, then run id), `keep` the earlier
+#: one, `fail` refuses it (`JobRerun`; HTTP 409 in a service). `ATRIUM_PARADATA_JOB_ON_RERUN` sets
+#: it for a command line and a service.
+RERUN_POLICIES: Tuple[str, ...] = ("replace", "keep", "fail")
+DEFAULT_RERUN = "replace"
+ENV_JOB = "ATRIUM_PARADATA_JOB"
+ENV_JOB_ON_RERUN = "ATRIUM_PARADATA_JOB_ON_RERUN"
+
+#: A distribution's paradata names distributions only (`distributions`); `all` keeps a command
+#: line's files too, for debugging.
+PROJECTIONS: Tuple[str, ...] = ("distributions", "all")
+
+#: The record type of a pipeline run's merged record (`atrium_paradata.merge_run_paradata`).
+PIPELINE_RUN = "pipeline-run-merged"
+
+#: The folder of the job crate and of the distributions' paradata under `write_job()`'s out_dir.
+JOB_DIR = "job"
+PARADATA_DIR = "paradata"
+
+
+class JobConflict(ValueError):
+    """A run the job crate cannot take: another service's run, an action its paradata record does
+    not reproduce, a run without its `run_uuid`, or one run id with two contents."""
+
+
+class JobRerun(JobConflict):
+    """Under the `fail` policy: the block already holds a run of the same step on the same inputs."""
+
+
+class MergeError(ValueError):
+    """The runs do not give a complete, unambiguous chain for what is stored. `problems` lists every
+    one of them (fail-fast, D13: nothing is written for AMČR)."""
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        self.problems = list(problems)
+        super().__init__("{} problem(s): {}".format(len(self.problems), "; ".join(self.problems)))
+
+
+def _paradata_module() -> Any:
+    """`atrium_paradata`, vendored beside this module, for older records; None without it."""
+    try:
+        import atrium_paradata
+    except ImportError:  # pragma: no cover - only this module was vendored
+        return None
+    return atrium_paradata
+
+
+def _is_crate(item: Any) -> bool:
+    return isinstance(item, Mapping) and isinstance(item.get("@graph"), list)
+
+
+def _is_action(item: Any) -> bool:
+    return isinstance(item, Mapping) and item.get("@type") == "CreateAction"
+
+
+def _record_of(item: Any) -> Dict[str, Any]:
+    """The paradata record a block keeps for `item`: a record as it is (read as schema 3.0), or an
+    action's `paradataRecord`. A pipeline run's record written before it named its own inputs and
+    outputs gets them from its stages (`atrium_paradata.pipeline_io`)."""
+    if _is_action(item):
+        record = item.get("paradataRecord")
+        if isinstance(record, str):
+            record = json.loads(record)
+        if not isinstance(record, Mapping):
+            raise JobConflict("the action {!r} carries no paradata record".format(item.get("@id")))
+    elif isinstance(item, Mapping) and (item.get("program") or item.get("pipeline")):
+        record = item
+    else:
+        raise JobConflict("not a paradata record, a CreateAction or a crate")
+    record = dict(record)
+    pdm = _paradata_module()
+    if pdm is not None and not str(record.get("schema_version") or "").startswith("3."):
+        record = pdm.migrate_paradata(record)
+    if record.get("record_type") == PIPELINE_RUN and "inputs" not in record:
+        if pdm is None:
+            raise JobConflict("a pipeline run's record without inputs needs atrium_paradata beside this module")
+        record["inputs"], record["outputs"] = pdm.pipeline_io(record.get("pipeline_stages") or [])
+    return record
+
+
+def service_of(item: Any) -> str:
+    """The block a run belongs to: its record's `program` (a pipeline run's `pipeline`) without a
+    service's `-api` suffix, so a tool's command line and its service write one block."""
+    record = _record_of(item)
+    name = str(record.get("program") or record.get("pipeline") or "")
+    return name[: -len("-api")] if name.endswith("-api") else name
+
+
+def _run_of(record: Mapping[str, Any]) -> str:
+    return str(record.get("run_uuid") or "")
+
+
+def _stage_runs(record: Mapping[str, Any]) -> List[str]:
+    return [str(s.get("run_uuid")) for s in record.get("pipeline_stages") or [] if isinstance(s, Mapping) and s.get("run_uuid")]
+
+
+def _step_of(record: Mapping[str, Any]) -> Tuple[Any, ...]:
+    """What makes two runs of one service the same step: the record type and the inputs by name and
+    SHA-512. Not the settings or the interface: a command line and a service call of a step record
+    different config keys (`command`, `endpoint`), and a run with other settings on the same inputs
+    is a re-run that writes the same distribution again."""
+    inputs = sorted(
+        (str(i.get("name") or ""), str(i.get("sha512") or "")) for i in record.get("inputs") or [] if isinstance(i, Mapping)
+    )
+    return (str(record.get("record_type") or ""), tuple(inputs))
+
+
+def _precise_time(value: Any) -> str:
+    """A time as UTC with microseconds, for ordering runs: two calls of a service often end within the
+    same second, so the profile's whole seconds (`_timestamp()`) cannot tell which came later."""
+    text = str(value or "").strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _later(record: Mapping[str, Any]) -> Tuple[str, str]:
+    """The order of two runs: by end time to the microsecond, then by run id."""
+    return (_precise_time(record.get("end_time")), _run_of(record))
+
+
+def _canonical(value: Any) -> Any:
+    """`value` as it reads back from JSON, so two copies compare equal whatever their source."""
+    return json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def _add_run(blocks: Dict[str, List[Dict[str, Any]]], service: str, item: Any, on_rerun: str) -> None:
+    """Add one run to `blocks[service]`, in place: the work of `put_block()`."""
+    if on_rerun not in RERUN_POLICIES:
+        raise ValueError("on_rerun must be one of {}, not {!r}".format(RERUN_POLICIES, on_rerun))
+    record = _canonical(_record_of(item))
+    own = service_of(record)
+    if own != service:
+        raise JobConflict("a run of {!r} cannot go into the block of {!r}".format(own, service))
+    run = _run_of(record)
+    if not _RUN_UUID.match(run):
+        raise JobConflict("a {} run without its run_uuid cannot join a job crate".format(service))
+    if _is_action(item) and _canonical(dict(item)) != _canonical(action_from_paradata(record)):
+        raise JobConflict("the action {} is not the one its paradata record describes".format(run))
+    for other, runs in blocks.items():
+        for kept in runs:
+            if run in [_run_of(kept)] + _stage_runs(kept) and other != service:
+                raise JobConflict("the run {} is already in the block of {!r}".format(run, other))
+    block = blocks.setdefault(service, [])
+    for kept in list(block):
+        if _run_of(kept) == run:
+            if kept != record:
+                raise JobConflict("the run {} is given twice with different contents".format(run))
+            return
+        if run in _stage_runs(kept):
+            return  # a stage of a pipeline run the block holds already
+    stages = set(_stage_runs(record))
+    block[:] = [kept for kept in block if _run_of(kept) not in stages]
+    for kept in list(block):
+        if _step_of(kept) != _step_of(record):
+            continue
+        if on_rerun == "fail":
+            raise JobRerun(
+                "the block of {!r} already holds the run {} of the same step on the same inputs".format(service, _run_of(kept))
+            )
+        newer = _later(record) > _later(kept)
+        if (on_rerun == "replace") != newer:
+            return
+        block.remove(kept)
+    block.append(record)
+    block.sort(key=_later)
+
+
+def _blocks_from(crate: Mapping[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    blocks: Dict[str, List[Dict[str, Any]]] = {}
+    for entity in crate.get("@graph") or []:
+        if _is_action(entity) and entity.get("paradataRecord") is not None:
+            record = _canonical(_record_of(entity))
+            blocks.setdefault(service_of(record), []).append(record)
+    for runs in blocks.values():
+        runs.sort(key=_later)
+    return blocks
+
+
+def blocks_of(crate: Mapping[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """A crate's blocks: service -> the paradata records of its runs, oldest first."""
+    return _blocks_from(crate)
+
+
+def doc_id_of(crate: Mapping[str, Any]) -> str:
+    """The document a crate is about: its `#doc_id` identifier's value, "" without one."""
+    for entity in crate.get("@graph") or []:
+        if isinstance(entity, Mapping) and entity.get("@id") == "#doc_id":
+            return str(entity.get("value") or "")
+    return ""
+
+
+def _ordered_records(blocks: Mapping[str, Sequence[Mapping[str, Any]]]) -> List[Dict[str, Any]]:
+    return [dict(r) for service in sorted(blocks) for r in blocks[service]]
+
+
+def job_actions(crate: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The job crate's runs as the nested `CreateAction`s their services returned."""
+    return [action_from_paradata(r) for r in _ordered_records(blocks_of(crate))]
+
+
+def _frame(
+    graph: List[Dict[str, Any]], doc_id: str, name: str, description: str, actions: Sequence[Mapping[str, Any]]
+) -> Dict[str, Any]:
+    """The root of a crate about one document's runs, its identifier, profile and licence entities
+    added to `graph`."""
+    root: Dict[str, Any] = _prune(
+        {
+            "@id": ROOT_ID,
+            "@type": "Dataset",
+            "identifier": _ref("#doc_id") if doc_id else None,
+            "name": name,
+            "description": description,
+            "datePublished": _date_published(actions),
+            "conformsTo": _ref(PROCESS_RUN_PROFILE),
+        }
+    )
+    root["license"] = _root_license(None, graph, "")
+    if doc_id:
+        graph.append(_identifier_entity("#doc_id", "doc_id", doc_id))
+    graph.append(_profile_entity())
+    return root
+
+
+def _action_graph(actions: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The actions' flat entities, with their tools' people, and the actions' ids in the given order."""
+    entities: Dict[str, Dict[str, Any]] = {}
+    ids: List[str] = []
+    for action in actions:
+        for entity in action_fragment(action)["@graph"]:
+            entities.setdefault(entity["@id"], {}).update(entity)
+        ids.append(str(action["@id"]))
+    graph = list(entities.values())
+    programs = [e["alternateName"] for e in graph if e.get("@type") == "SoftwareApplication" and e.get("alternateName")]
+    graph.extend(_person_entities(programs))
+    return graph, ids
+
+
+def job_crate(doc_id: str = "", blocks: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None) -> Dict[str, Any]:
+    """The job crate of one document: its blocks' runs as `CreateAction`s under a root that is the
+    document (`#doc_id`) and mentions every run, oldest first. Empty blocks give a crate with no run,
+    which is how a job crate is created before the first step (`--job-init`)."""
+    actions = [action_from_paradata(r) for r in _ordered_records(blocks or {})]
+    actions.sort(key=lambda a: (str(a.get("startTime") or ""), str(a["@id"])))
+    graph, ids = _action_graph(actions)
+    root = _frame(
+        graph,
+        doc_id,
+        "ATRIUM job crate {}".format(doc_id).strip(),
+        "Every step's run on one document, one block per service: each run's CreateAction is its paradata "
+        "record's (atrium_rocrate.action_from_paradata), and only its own service adds to a block. The "
+        "paradata AMČR stores per distribution are selected from it (atrium_rocrate.merge_job).",
+        actions,
+    )
+    if ids:
+        root["mentions"] = _refs(ids)
+    graph.append(root)
+    return _assemble(graph)
+
+
+def put_block(
+    crate: Mapping[str, Any],
+    service: str,
+    runs: Iterable[Any],
+    *,
+    on_rerun: Optional[str] = None,
+) -> Dict[str, Any]:
+    """The job crate with `runs` (paradata records or the actions services returned) added to
+    `service`'s block. Every other block stays as it was; the frame is rendered again.
+
+    A pipeline run's record takes the place of its stages' records. A run already there is not added
+    twice; a run of the same step on the same inputs follows `on_rerun` (`RERUN_POLICIES`; default
+    `ATRIUM_PARADATA_JOB_ON_RERUN`, else `replace`). Raises `JobConflict` for another service's run, an
+    action its record does not reproduce, a run without `run_uuid` or a run id with two contents, and
+    `JobRerun` under `fail`.
+    """
+    policy = on_rerun or os.environ.get(ENV_JOB_ON_RERUN, "").strip() or DEFAULT_RERUN
+    blocks = blocks_of(crate)
+    for run in runs:
+        _add_run(blocks, service, run, policy)
+    return job_crate(doc_id_of(crate), blocks)
+
+
+def check_update(before: Mapping[str, Any], after: Mapping[str, Any], service: str) -> List[str]:
+    """What is wrong with `after` as an edit of `before` by `service`: a block of another service
+    that changed, a changed document id, or anything `verify_job_crate()` finds in `after`."""
+    problems = verify_job_crate(after)
+    old, new = blocks_of(before), blocks_of(after)
+    for other in sorted(set(old) | set(new)):
+        if other != service and old.get(other) != new.get(other):
+            problems.append("the block of {!r} changed in an edit by {!r}".format(other, service))
+    if doc_id_of(before) and doc_id_of(before) != doc_id_of(after):
+        problems.append("the document id changed from {!r} to {!r}".format(doc_id_of(before), doc_id_of(after)))
+    return problems
+
+
+def verify_job_crate(crate: Any, *, full: bool = False, **merge_options: Any) -> List[str]:
+    """What is wrong with a job crate, one line per problem; [] when nothing.
+
+    Always: it is a crate, its file is its own rendering (so no entity was edited outside its block),
+    and no run sits in two blocks or beside the pipeline run that holds it. With `full`, also every
+    rule `merge_job()` applies (`merge_options` are its options): the check at the end of a job.
+    """
+    if not _is_crate(crate):
+        return ["not an RO-Crate: no @graph"]
+    try:
+        blocks = blocks_of(crate)
+    except (JobConflict, ValueError) as exc:
+        return ["a block cannot be read: {}".format(exc)]
+    problems: List[str] = []
+    seen: Dict[str, str] = {}
+    for service, runs in sorted(blocks.items()):
+        for record in runs:
+            for run in [_run_of(record)] + _stage_runs(record):
+                if run in seen and seen[run] != "{}:{}".format(service, _run_of(record)):
+                    problems.append("the run {} sits in two places ({} and {})".format(run, seen[run], service))
+                seen.setdefault(run, "{}:{}".format(service, _run_of(record)))
+    if to_json(job_crate(doc_id_of(crate), blocks)) != to_json(dict(crate)):
+        problems.append("the file is not the rendering of its blocks: an entity was edited outside put_block()")
+    if full and not problems:
+        try:
+            merge_job([crate], **merge_options)
+        except MergeError as exc:
+            problems.extend(exc.problems)
+    return problems
+
+
+def _project(record: Mapping[str, Any], projection: str) -> Dict[str, Any]:
+    """The record with only AMČR distributions among its inputs and outputs (and its stages'), or as
+    it is with the `all` projection."""
+    if projection == "all":
+        return dict(record)
+
+    def keep(entries: Any) -> List[Dict[str, Any]]:
+        return [dict(e) for e in entries or [] if isinstance(e, Mapping) and e.get("name") in AMCR_DISTRIBUTIONS]
+
+    out = dict(record, inputs=keep(record.get("inputs")), outputs=keep(record.get("outputs")))
+    if record.get("pipeline_stages"):
+        out["pipeline_stages"] = [
+            dict(s, inputs=keep(s.get("inputs")), outputs=keep(s.get("outputs"))) if isinstance(s, Mapping) else s
+            for s in record["pipeline_stages"]
+        ]
+    return out
+
+
+def _versions(entries: Any) -> List[Tuple[str, str, bool]]:
+    return [
+        (str(e.get("name")), str(e.get("sha512")), bool(e.get("stored", True)))
+        for e in entries or []
+        if isinstance(e, Mapping) and e.get("name") in AMCR_DISTRIBUTIONS
+    ]
+
+
+def _dependency_order(runs: Iterable[str], reads, writer_of, records) -> List[str]:
+    """`runs` with every writer before its readers, then by start time and run id."""
+    members = set(runs)
+    after: Dict[str, Set[str]] = {r: set() for r in members}
+    for run in members:
+        for version in reads[run]:
+            writer = writer_of.get(version)
+            if writer in members and writer != run:
+                after[run].add(writer)
+
+    def key(run: str) -> Tuple[str, str]:
+        return (_timestamp(records[run].get("start_time")) or "", run)
+
+    order: List[str] = []
+    ready = sorted((r for r in members if not after[r]), key=key)
+    while ready:
+        run = ready.pop(0)
+        order.append(run)
+        for other in members:
+            if run in after[other]:
+                after[other].discard(run)
+                if not after[other] and other not in order and other not in ready:
+                    ready.append(other)
+        ready.sort(key=key)
+    return order + sorted(members - set(order), key=key)
+
+
+def _distribution_crate(doc_id: str, name: str, sha512: str, actions: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    graph, ids = _action_graph(actions)
+    root = _frame(
+        graph,
+        doc_id,
+        "Paradata of {} {}".format(name, doc_id).strip(),
+        "The runs that made the current version of the distribution {} of document {}: one CreateAction "
+        "per step, in the order of the chain, each naming what it read and wrote by distribution and "
+        "SHA-512 (contract §6, atrium-project#84).".format(name, doc_id or "(unidentified)"),
+        actions,
+    )
+    root["about"] = _ref("#{}@{}".format(name, sha512[:16]))
+    root["mentions"] = _refs(ids)
+    graph.append(root)
+    return _assemble(graph)
+
+
+def merge_job(
+    sources: Iterable[Any],
+    *,
+    doc_id: Optional[str] = None,
+    stored: Optional[Mapping[str, str]] = None,
+    expect: Iterable[str] = (),
+    on_rerun: Optional[str] = None,
+    projection: str = "distributions",
+) -> Dict[str, Any]:
+    """One document's runs as what AMČR stores: `{"job": job crate, "paradata": {distribution: crate}}`.
+
+    `sources` are job crates, paradata records and the actions services returned, in any order and
+    any mix; they go into their blocks as `put_block()` puts them (`on_rerun`), so the job crate is
+    the one the accumulating route builds. Then, per distribution (contract §6/§8):
+
+    * its stored version is the end of its chain: the version no step of the job rewrote. `stored`
+      (name -> SHA-512) names the stored versions instead, and then only those are stored;
+    * its paradata are the steps that wrote each version of its chain, plus, for every version a
+      member read that is not stored, the step that wrote it (an unstored output belongs where it is
+      read), in data order. A step whose output reaches nothing stored stays in the job crate;
+    * a step that writes the version it read did not write it (an unchanged write is no write).
+
+    `projection` (`PROJECTIONS`) keeps distributions only, or every file for debugging. `expect`
+    names the services that must have run. Raises `MergeError` listing every problem: an incomplete
+    or failed run, a version written twice, a step reading two versions of what it writes, a fork, a
+    cycle, a stored version no step wrote or with another SHA-512, a missing service, a run id with
+    two contents.
+    """
+    if projection not in PROJECTIONS:
+        raise ValueError("projection must be one of {}, not {!r}".format(PROJECTIONS, projection))
+    policy = on_rerun or os.environ.get(ENV_JOB_ON_RERUN, "").strip() or DEFAULT_RERUN
+    problems: List[str] = []
+    blocks: Dict[str, List[Dict[str, Any]]] = {}
+    ids = {str(doc_id)} if doc_id else set()
+    for source in sources:
+        items: List[Any] = [source]
+        if _is_crate(source):
+            if doc_id_of(source):
+                ids.add(doc_id_of(source))
+            items = _ordered_records(blocks_of(source))
+        for item in items:
+            try:
+                _add_run(blocks, service_of(item), item, policy)
+            except JobConflict as exc:
+                problems.append(str(exc))
+    if len(ids) > 1:
+        problems.append("the sources are about different documents: {}".format(", ".join(sorted(ids))))
+    the_doc = doc_id or (sorted(ids)[0] if ids else "")
+    for service in expect:
+        if service not in blocks:
+            problems.append("no run of {} (expected)".format(service))
+
+    records = {_run_of(r): r for r in _ordered_records(blocks)}
+    projected = {run: _project(r, projection) for run, r in records.items()}
+    actions = {run: action_from_paradata(r) for run, r in projected.items()}
+    for run, action in sorted(actions.items()):
+        for problem in action_problems(action):
+            problems.append("{} ({}): {}".format(service_of(records[run]), run, problem))
+        if action.get("actionStatus") == FAILED_ACTION_STATUS:
+            problems.append("{} ({}): the run failed; nothing it made is stored (D13)".format(service_of(records[run]), run))
+
+    # Which run read and wrote which version. A write of the version the run read is no write.
+    reads: Dict[str, Set[Tuple[str, str]]] = {}
+    writes: Dict[str, Dict[Tuple[str, str], bool]] = {}
+    writer_of: Dict[Tuple[str, str], str] = {}
+    for run, record in sorted(projected.items()):
+        reads[run] = {(n, s) for n, s, _ in _versions(record.get("inputs"))}
+        writes[run] = {(n, s): kept for n, s, kept in _versions(record.get("outputs")) if (n, s) not in reads[run]}
+        for version in writes[run]:
+            if version in writer_of:
+                problems.append("{} {} is written twice ({} and {})".format(version[0], version[1][:16], writer_of[version], run))
+            writer_of.setdefault(version, run)
+        for name in sorted({n for n, _ in writes[run]}):
+            read = sorted(s for n, s in reads[run] if n == name)
+            if len(read) > 1:
+                problems.append("{} read {} versions of {}, which it writes (one document per job)".format(run, len(read), name))
+
+    # Each distribution's chain: a version follows the version of it its writer read.
+    before: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    for version, run in writer_of.items():
+        read = [s for n, s in reads[run] if n == version[0]]
+        if len(read) == 1:
+            before[version] = (version[0], read[0])
+    successors: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
+    for version, prior in before.items():
+        successors.setdefault(prior, []).append(version)
+    for prior, nexts in sorted(successors.items()):
+        if len(nexts) > 1:
+            problems.append(
+                "{} {} forks: {} steps rewrote it ({})".format(
+                    prior[0], prior[1][:16], len(nexts), ", ".join(sorted(writer_of[v] for v in nexts))
+                )
+            )
+    for version in sorted(writer_of):
+        seen, walk = {version}, version
+        while walk in before:
+            walk = before[walk]
+            if walk in seen:
+                problems.append("{} {} is part of a cycle".format(version[0], version[1][:16]))
+                break
+            seen.add(walk)
+
+    names = sorted({n for n, _ in writer_of})
+    current: Dict[str, str] = {}
+    if stored is not None:
+        for name, sha in sorted(stored.items()):
+            sha = str(sha).lower()
+            ends = sorted(s for n, s in writer_of if n == name and (n, s) not in successors)
+            if (name, sha) not in writer_of:
+                problems.append(
+                    "the stored {} {} was written by no step{}".format(
+                        name, sha[:16], " (the steps wrote {})".format(", ".join(e[:16] for e in ends)) if ends else ""
+                    )
+                )
+            elif (name, sha) in successors:
+                problems.append("the stored {} {} is not the end of its chain".format(name, sha[:16]))
+            else:
+                current[name] = sha
+    else:
+        for name in names:
+            ends = sorted(s for n, s in writer_of if n == name and (n, s) not in successors)
+            if len(ends) > 1:
+                problems.append("{} has {} current versions ({}): a broken chain".format(name, len(ends), ", ".join(e[:16] for e in ends)))
+            elif ends and writes[writer_of[(name, ends[0])]][(name, ends[0])]:
+                current[name] = ends[0]
+
+    def is_stored(version: Tuple[str, str]) -> bool:
+        if stored is not None:
+            return str(stored.get(version[0]) or "").lower() == version[1]
+        run = writer_of.get(version)
+        return bool(run and writes[run].get(version)) or run is None
+
+    if problems:
+        raise MergeError(problems)
+
+    paradata: Dict[str, Dict[str, Any]] = {}
+    for name, sha in sorted(current.items()):
+        members: Set[str] = set()
+        walk: Optional[Tuple[str, str]] = (name, sha)
+        while walk is not None:
+            members.add(writer_of[walk])
+            walk = before.get(walk) if before.get(walk) in writer_of else None
+        queue = sorted(members)
+        while queue:
+            for version in sorted(reads[queue.pop()]):
+                writer = writer_of.get(version)
+                if writer and writer not in members and not is_stored(version):
+                    members.add(writer)
+                    queue.append(writer)
+        order = _dependency_order(members, reads, writer_of, projected)
+        paradata[name] = _distribution_crate(the_doc, name, sha, [actions[run] for run in order])
+    return {"job": job_crate(the_doc, blocks), "paradata": paradata}
+
+
+def write_job(result: Mapping[str, Any], out_dir: str, views: Iterable[str] = ("job", "paradata")) -> List[str]:
+    """Write `merge_job()`'s result: `<out_dir>/job/ro-crate-metadata.json` and
+    `<out_dir>/paradata/<distribution>/ro-crate-metadata.json`, atomically; the paths written."""
+    views = set(views)
+    paths: List[str] = []
+    if "job" in views:
+        paths.append(write_crate(result["job"], os.path.join(out_dir, JOB_DIR)))
+    if "paradata" in views:
+        for name, crate in sorted(result.get("paradata", {}).items()):
+            paths.append(write_crate(crate, os.path.join(out_dir, PARADATA_DIR, *name.split("/"))))
+    return paths
+
+
+@contextlib.contextmanager
+def _locked(path: str, timeout_s: float = 120.0) -> Iterator[None]:
+    """An exclusive lock beside `path` (a hidden `.<name>.lock`, kept: removing it would race), so two
+    steps adding to one job crate at once take turns."""
+    folder, name = os.path.split(os.path.abspath(path))
+    lock = os.path.join(folder, "." + name + ".lock")
+    os.makedirs(os.path.dirname(os.path.abspath(lock)), exist_ok=True)
+    with open(lock, "a+", encoding="utf-8") as fh:
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - not POSIX: the steps must not run at once
+            yield
+            return
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the job crate {} stayed locked for {:g} s".format(path, timeout_s)) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def add_to_job_file(path: str, runs: Iterable[Any], *, on_rerun: Optional[str] = None, doc_id: str = "") -> Dict[str, Any]:
+    """Add runs to the job crate at `path`, each to its own service's block, under an exclusive lock
+    and with an atomic write; create the file when it is missing. What a command line's
+    `atrium_paradata` does when `ATRIUM_PARADATA_JOB` names the file, and `--job-add` does. Raises
+    `JobConflict` (nothing written) when a run cannot join, or the update is not one block's."""
+    runs = list(runs)
+    with _locked(path):
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            with open(path, "r", encoding="utf-8") as fh:
+                crate = json.load(fh)
+            problems = verify_job_crate(crate)
+            if problems:
+                raise JobConflict("{} is not a job crate: {}".format(path, "; ".join(problems)))
+        else:
+            crate = job_crate(doc_id)
+        new = crate
+        for run in runs:
+            service = service_of(run)
+            updated = put_block(new, service, [run], on_rerun=on_rerun)
+            problems = check_update(new, updated, service)
+            if problems:
+                raise JobConflict("; ".join(problems))
+            new = updated
+        tmp = "{}.{}.tmp".format(path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(to_json(new))
+        os.replace(tmp, path)
+    return new
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Self-test
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -1534,8 +2222,48 @@ def _selftest(stream: Any = None) -> int:
     if len(action_problems(old)) < 2:
         problems.append("action_problems() accepts an ni: result or a calculated licence")
 
-    # 10. JSON round-trip.
-    for built in (crate, rc, wrapped, action):
+    # 10. The job crate: blocks a service alone writes, a frame derived from them, one result
+    #     whatever the route, and each distribution's paradata in chain order.
+    runs = _sample_paradata()
+    job = job_crate("CTX000000001")
+    for run in reversed(runs):
+        job = put_block(job, service_of(run), [run])
+    merged = merge_job(runs, doc_id="CTX000000001")
+    if to_json(merged["job"]) != to_json(job):
+        problems.append("merging the runs and adding them one by one give different job crates")
+    if verify_job_crate(job, full=True):
+        problems.append("the sample job crate fails its own check: " + "; ".join(verify_job_crate(job, full=True)))
+    try:
+        put_block(job, "nlp-enrich", [runs[0]])
+        problems.append("put_block() put an ocr-postprocess run into the nlp-enrich block")
+    except JobConflict:
+        pass
+    edited = json.loads(to_json(job))
+    for entity in edited["@graph"]:
+        if entity.get("@id") == _SAMPLE_RUN_UUIDS["nlp-enrich"]:
+            entity["endTime"] = "2026-07-24T23:59:59+00:00"
+    if not verify_job_crate(edited):
+        problems.append("verify_job_crate() misses an entity edited outside its block")
+    rerun = dict(runs[1], run_uuid="urn:uuid:00000000-0000-4000-8000-000000000002", end_time="2026-07-25T00:00:00+00:00")
+    if not check_update(job, put_block(job, "nlp-enrich", [rerun]), "ocr-postprocess"):
+        problems.append("check_update() misses a change to another service's block")
+    if [r["run_uuid"] for r in blocks_of(put_block(job, "nlp-enrich", [rerun]))["nlp-enrich"]] != [rerun["run_uuid"]]:
+        problems.append("a re-run of the same step on the same inputs does not replace the earlier run")
+    record_crate = merged["paradata"].get(RECORD_DISTRIBUTION, {"@graph": []})
+    record_root = {e["@id"]: e for e in record_crate["@graph"]}.get(ROOT_ID, {})
+    if [m["@id"] for m in record_root.get("mentions", [])] != [_SAMPLE_RUN_UUIDS["ocr-postprocess"], _SAMPLE_RUN_UUIDS["nlp-enrich"]]:
+        problems.append("the record's paradata do not mention its two steps in chain order")
+    if sorted(merged["paradata"]) != ["atr/teitok-xml", RECORD_DISTRIBUTION]:
+        problems.append("merge_job() wrote paradata for {}".format(sorted(merged["paradata"])))
+    try:
+        extra = {"name": "extra.txt", "sha512": "e" * 128, "stored": False}
+        merge_job(runs + [dict(runs[1], run_uuid="urn:uuid:00000000-0000-4000-8000-000000000001", end_time="2026-07-25T00:00:00+00:00", inputs=list(runs[1]["inputs"]) + [extra])])
+        problems.append("merge_job() accepts a record version written twice")
+    except MergeError:
+        pass
+
+    # 11. JSON round-trip.
+    for built in (crate, rc, wrapped, action, job):
         json.loads(json.dumps(built))
 
     for problem in problems:
@@ -1576,10 +2304,38 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--source-id", metavar="ID", default=None, help="with --fragment: the host's id of the original")
     p.add_argument("--data-dir", metavar="DIR", default=None, help="with --run: where the paradata files are (contentSize)")
     p.add_argument("--out-dir", metavar="DIR", default=None, help="write ro-crate-metadata.json here")
+    job = p.add_argument_group("the job crate (atrium-project#84 Q23)")
+    job.add_argument("--job", metavar="JOB", default=None, help="the job crate file the --job-* modes work on")
+    job.add_argument("--job-init", action="store_true", help="create an empty job crate at --job (with --doc-id)")
+    job.add_argument(
+        "--job-add", nargs="+", metavar="RUN", default=None, help="add runs (paradata records, returned actions) to --job"
+    )
+    job.add_argument(
+        "--job-check", action="store_true", help="the draft check of --job; with --before and --service, of one edit"
+    )
+    job.add_argument("--job-verify", action="store_true", help="the draft check of --job and every rule of the merge")
+    job.add_argument(
+        "--merge",
+        nargs="*",
+        metavar="SOURCE",
+        default=None,
+        help="job crates, paradata records, returned actions (and --job) -> --out-dir/job and --out-dir/paradata/<name>",
+    )
+    job.add_argument("--doc-id", default=None, help="the document's id (--job-init, --merge)")
+    job.add_argument("--before", metavar="JOB", default=None, help="with --job-check: the job crate before the edit")
+    job.add_argument("--service", default=None, help="with --job-check --before: the service that edited it")
+    job.add_argument("--store", action="append", default=[], metavar="NAME=FILE", help="a stored distribution's file")
+    job.add_argument("--expect", nargs="+", default=[], metavar="SERVICE", help="services that must have run")
+    job.add_argument("--on-rerun", choices=RERUN_POLICIES, default=None, help="a re-run of a step on the same inputs")
+    job.add_argument("--projection", choices=PROJECTIONS, default="distributions", help="what a distribution's paradata name")
+    job.add_argument("--views", default="job,paradata", help="with --merge: which views to write (job, paradata)")
     args = p.parse_args(argv)
 
     if args.selftest:
         return _selftest()
+
+    if args.job_init or args.job_add is not None or args.job_check or args.job_verify or args.merge is not None:
+        return _job_cli(p, args)
 
     if args.document:
         record = _load(args.document)
@@ -1599,7 +2355,7 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
             data_dir=args.data_dir,
         )
     else:
-        p.error("one of --selftest, --document or --run is required")
+        p.error("one of --selftest, --document, --run, --merge or a --job-* mode is required")
         return 2
 
     if args.out_dir:
@@ -1607,6 +2363,85 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
     else:
         sys.stdout.write(to_json(crate))
     return 0
+
+
+def _stored_digests(pairs: Sequence[str]) -> Optional[Dict[str, str]]:
+    """`--store NAME=FILE` as name -> the file's SHA-512; None when none is given."""
+    if not pairs:
+        return None
+    stored: Dict[str, str] = {}
+    for pair in pairs:
+        name, _, path = pair.partition("=")
+        if not name or not path:
+            raise SystemExit("--store takes NAME=FILE, not {!r}".format(pair))
+        with open(path, "rb") as fh:
+            stored[name] = hashlib.sha512(fh.read()).hexdigest()
+    return stored
+
+
+def _problems(problems: Sequence[str], what: str) -> int:
+    for problem in problems:
+        print("PROBLEM: " + problem, file=sys.stderr)
+    print("{}: {} problem(s)".format(what, len(problems)), file=sys.stderr if problems else sys.stdout)
+    return 1 if problems else 0
+
+
+def _job_cli(p: Any, args: Any) -> int:
+    """The --job-* and --merge modes. Exit 1, with every problem on stderr, when anything is wrong."""
+    if args.merge is None and not args.job:
+        p.error("--job-init, --job-add, --job-check and --job-verify work on --job JOB")
+    try:
+        if args.job_init:
+            if args.job and os.path.exists(args.job) and os.path.getsize(args.job) > 0:
+                return _problems(["{} exists already".format(args.job)], "--job-init")
+            os.makedirs(os.path.dirname(os.path.abspath(args.job)), exist_ok=True)
+            with open(args.job, "w", encoding="utf-8") as fh:
+                fh.write(to_json(job_crate(args.doc_id or "")))
+            print(args.job)
+            return 0
+        if args.job_add is not None:
+            runs: List[Any] = []
+            for path in args.job_add:
+                item = _load(path)
+                runs.extend(_ordered_records(blocks_of(item)) if _is_crate(item) else [item])
+            add_to_job_file(args.job, runs, on_rerun=args.on_rerun, doc_id=args.doc_id or "")
+            print(args.job)
+            return 0
+        if args.job_check:
+            crate = _load(args.job)
+            if args.before:
+                if not args.service:
+                    p.error("--job-check --before needs --service")
+                return _problems(check_update(_load(args.before), crate, args.service), "--job-check")
+            return _problems(verify_job_crate(crate), "--job-check")
+        if args.job_verify:
+            problems = verify_job_crate(
+                _load(args.job),
+                full=True,
+                stored=_stored_digests(args.store),
+                expect=args.expect,
+                on_rerun=args.on_rerun,
+                projection=args.projection,
+            )
+            return _problems(problems, "--job-verify")
+        sources = [_load(path) for path in ([args.job] if args.job else []) + list(args.merge or [])]
+        if not args.out_dir:
+            p.error("--merge writes into --out-dir")
+        result = merge_job(
+            sources,
+            doc_id=args.doc_id,
+            stored=_stored_digests(args.store),
+            expect=args.expect,
+            on_rerun=args.on_rerun,
+            projection=args.projection,
+        )
+        for path in write_job(result, args.out_dir, [v.strip() for v in args.views.split(",") if v.strip()]):
+            print(path)
+        return 0
+    except MergeError as exc:
+        return _problems(exc.problems, "--merge" if args.merge is not None else "--job-verify")
+    except (JobConflict, OSError, ValueError) as exc:
+        return _problems([str(exc)], "the job crate")
 
 
 if __name__ == "__main__":

@@ -37,6 +37,10 @@ service reports an identical shape and agents/clients can rely on it:
   against the ``openapi.json`` attached to its release. The spec is committed as
   ``service/openapi.json`` and released by the stdlib-only ``atrium_openapi.py`` at the repo
   root, which this module imports lazily, like ``atrium_limits``.
+* ``parse_job_part`` / ``job_with_action`` / ``JobCrate`` — the document's job crate a request may carry
+  as ``paradata_job`` (atrium-project#84 Q23): opened and checked, then returned with the call's run in
+  the service's own block; refused with ``reason: "invalid_paradata_job"`` (422, or 409 for a re-run
+  under the ``fail`` policy). ``atrium_rocrate`` is imported lazily, like ``atrium_document``.
 * ``parse_record_part`` — opens the document record a request carries and refuses one that
   cannot be opened with ``reason: "invalid_record"``; a record that opens but fails the
   schema is left to the tool, which reports it as ``document_json_schema_error``. A record
@@ -230,6 +234,15 @@ REASON_CODES: Dict[str, str] = {
         "identity. Send the original the seed was made for, or a seed made for this file; do not retry "
         "unchanged."
     ),
+    "invalid_paradata_job": (
+        "The job crate sent as `paradata_job` cannot take this call's run (atrium-project#84 Q23). HTTP 422 "
+        "when it is not a job crate: not UTF-8 JSON, not an RO-Crate, or a file that is not the rendering of "
+        "its blocks (an entity was edited outside its service's block), or the request asked for an answer that "
+        "cannot carry it (bare XML); `errors` lists what is wrong. HTTP 409 "
+        "when the service's block already holds a run of the same step on the same inputs and the deployment's "
+        "re-run policy (`ATRIUM_PARADATA_JOB_ON_RERUN`) is `fail`. Send the job crate as the last step returned "
+        "it; do not retry unchanged."
+    ),
     "upstream_unavailable": (
         "A backing service the tool calls (named at the start of `detail`, e.g. LINDAT UDPipe) did not "
         "answer after the tool's own retries (HTTP 502): it returned a server error, or refused or dropped "
@@ -250,6 +263,7 @@ REASON_STATUSES: Dict[str, Tuple[int, ...]] = {
     "ocr_text_layer": (422,),
     "source_digest_mismatch": (422,),
     "upstream_unavailable": (502,),
+    "invalid_paradata_job": (409, 422),
 }
 
 
@@ -516,6 +530,81 @@ def parse_record_part(raw: Any, label: str = "document_json") -> Optional[Dict[s
     return record
 
 
+#: The part (multipart) or member (JSON body) a service operation takes the document's job crate
+#: in, and the member its JSON response returns it in (atrium-project#84 Q23). A response that is a
+#: zip returns it as the member `JOB_MEMBER`.
+JOB_PART = "paradata_job"
+JOB_MEMBER = "paradata-job.json"
+JOB_PART_DESCRIPTION = (
+    "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step "
+    "returned it. The response returns it as `paradata_job` with this call's run added to this service's own "
+    "block; every other block is left as it was. A re-run of the same step on the same inputs replaces the "
+    "earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A "
+    "job crate that is not one is refused with 422 `invalid_paradata_job`."
+)
+
+
+def parse_job_part(raw: Any, label: str = JOB_PART) -> Optional[Dict[str, Any]]:
+    """Open the job crate a request carries, or refuse it with ``invalid_paradata_job`` (HTTP 422).
+
+    ``raw`` is the part's bytes or text, an already decoded JSON value, or ``None``; an absent or empty
+    part returns ``None`` (no job crate: the response carries none). The crate must pass the draft check,
+    ``atrium_rocrate.verify_job_crate()``: it is the rendering of its blocks, and no run sits in two.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise AtriumHTTPError(422, f"The {label} part is not UTF-8 text.", reason="invalid_paradata_job") from exc
+    if isinstance(raw, str):
+        if not raw.strip():
+            return None
+        try:
+            raw = json.loads(raw[1:] if raw.startswith("\ufeff") else raw)
+        except ValueError as exc:
+            raise AtriumHTTPError(
+                422, f"The {label} part is not valid JSON: {exc}.", reason="invalid_paradata_job", errors=[{"msg": str(exc)}]
+            ) from exc
+    import atrium_rocrate  # lazily: see the module docstring
+
+    problems = atrium_rocrate.verify_job_crate(raw)
+    if problems:
+        raise AtriumHTTPError(
+            422,
+            f"The {label} part is not a job crate: {problems[0]}",
+            reason="invalid_paradata_job",
+            errors=[{"msg": p} for p in problems],
+        )
+    return dict(raw)
+
+
+def job_with_action(job: Optional[Mapping[str, Any]], action: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """The job crate with this call's ``CreateAction`` added to its service's block; ``None`` without one.
+
+    ``atrium_rocrate.put_block()`` then ``check_update()``: no other block changes. A re-run of the
+    same step on the same inputs follows ``ATRIUM_PARADATA_JOB_ON_RERUN``; under ``fail`` it is refused
+    with HTTP 409 ``invalid_paradata_job``, and a run the crate cannot take (one run id with two
+    contents) with 422.
+    """
+    if job is None:
+        return None
+    import atrium_rocrate  # lazily: see the module docstring
+
+    service = atrium_rocrate.service_of(action)
+    try:
+        updated = atrium_rocrate.put_block(job, service, [action])
+    except atrium_rocrate.JobRerun as exc:
+        raise AtriumHTTPError(409, f"The {JOB_PART} part: {exc}.", reason="invalid_paradata_job") from exc
+    except atrium_rocrate.JobConflict as exc:
+        raise AtriumHTTPError(422, f"The {JOB_PART} part: {exc}.", reason="invalid_paradata_job") from exc
+    problems = atrium_rocrate.check_update(job, updated, service)
+    if problems:  # pragma: no cover - put_block() writes one block by construction
+        raise RuntimeError(f"{service}: the job crate update touched more than its block: {problems}")
+    return updated
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # The typed contract (§4.8; atrium-project#32 round 2, items 1 and 3)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -729,6 +818,25 @@ class CreateAction(BaseModel):
         like a claim.
         """
         return {key: value for key, value in handler(self).items() if value is not None}
+
+
+class JobCrate(BaseModel):
+    """The document's job crate (atrium-project#84 Q23): every step's run, one block per service.
+
+    An RO-Crate 1.2 / Process Run Crate 0.5 metadata file whose root is the document. Each run is a
+    `CreateAction` built from its paradata record (`paradataRecord`), and only its own service adds to
+    its block; the rest of the file is derived from the blocks. Returned as `paradata_job` when the
+    request carried one, with this call's run added; pass it to the next step as it is.
+    `atrium_rocrate.merge_job()` makes the paradata AMČR stores per distribution from it.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    context: Any = Field(alias="@context", description="The JSON-LD context: RO-Crate 1.2, plus the terms ATRIUM adds.")
+    graph: List[Dict[str, Any]] = Field(
+        alias="@graph",
+        description="The flat graph: the metadata descriptor, the root (the document), and each run's entities.",
+    )
 
 
 class AtriumDocument(RootModel[Dict[str, Any]]):

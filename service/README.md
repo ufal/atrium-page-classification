@@ -105,6 +105,7 @@ labels as `categories`.
 | `topn`              | `3`        | Number of top predictions to return, 1–11 (one per category). Outside that range the request is refused with `422`.                                                                                                                                                                                                                                                                                                      |
 | `document_json`     | none       | A baseline **ATRIUM document record** to add to (the service equivalent of the command line's `--document-json`), or an AMČR seed (`doc_id`, `source`). One that cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major) is refused with `422` `invalid_record` before any model runs. An empty part means "no baseline" but still asks for a record, which then holds only this tool's blocks. |
 | `document_json_out` | `false`    | Boolean. Return a record even when no baseline is uploaded (the equivalent of `--document-json-out`): a standalone record with this tool's blocks only, its page rows keyed by `page_index`.                                                                                                                                                                                                                             |
+| `paradata_job`      | none       | The document's **job crate** (atrium-project#84): the call adds its run to page-classification's block and returns the crate as `paradata_job`, every other block as sent. One that is not a job crate is refused with `422` `invalid_paradata_job` before any model runs; a re-run of this step on the same inputs follows `ATRIUM_PARADATA_JOB_ON_RERUN` (`fail`: `409`).                                              |
 | `per_model`         | `false`    | Boolean. Also return each model revision's own `topn` categories in `per_model` (per page for `/predict_document`): with `version=all`, the five votes behind the averaged `predictions`, as the command line's `--best --save-intermediates` writes them. When false, `per_model` is `null`.                                                                                                                            |
 
 ```bash
@@ -127,6 +128,7 @@ Example JSON response (every field is always present; `ImageResponse` in [`opena
   ],
   "models_used": ["v4.4"],
   "per_model": null,
+  "paradata_job": null,
   "limits_applied": [],
   "document_json": null,
   "document_json_schema_error": null,
@@ -150,8 +152,8 @@ It takes the fields of `/predict_image`, plus:
 | `distribution`   | from the record | Which AMČR distribution the PDF is, as the paradata `object` names it: `original`, or `rendered-pdf`, an office document's rendered PDF from digital-convert, named `stored: false` (a stand-in name). Empty: `rendered-pdf` when the `document_json` record's `source.media_type` is a DOCX, DOC, ODT or RTF, else `original`. A value that contradicts the record is refused with `422` (`cause: distribution_mismatch`).         |
 
 It answers `{"type": "document", "pages": [{"page_index": 1, "predictions": [...], "models_used": [...]}, ...],
-"limits_applied": [], "paradata": {...}}` (`DocumentResponse`), with `models_used` per page, and `document_json` (and
-`document_json_schema_error`) only when a record was asked for. A PDF that does not open is refused with `422`. A page
+"limits_applied": [], "paradata": {...}}` (`DocumentResponse`), with `models_used` per page, `document_json` (and
+`document_json_schema_error`) only when a record was asked for, and `paradata_job` only when one was sent. A PDF that does not open is refused with `422`. A page
 the model could not classify fails the request with `500`, naming the page.
 
 ### ATRIUM Document JSON accretion
@@ -207,6 +209,8 @@ for request-validation problems.
 | 422  | `invalid_record`         | the `document_json` baseline cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major), or its `pages` is not a list of objects | send the record the previous stage wrote; update this service if the record is newer |
 | 422  | `null`                   | request validation (e.g. `topn` outside 1–11), an unknown `version`, or an image or PDF that cannot be read                                            | fix the field `errors` or `detail` names; repair or re-export an unreadable file     |
 | 422  | `null`                   | `cause: page_label_conflict`: a page has no label in the `document_json` record, and its position is another page's label (`/predict_document`)        | send a record with a labelled row for every page classified                          |
+| 409  | `invalid_paradata_job`   | the `paradata_job` already holds a run of this step on the same inputs, and `ATRIUM_PARADATA_JOB_ON_RERUN` is `fail`                                   | send the job crate as the last step returned it, or change the policy                |
+| 422  | `invalid_paradata_job`   | the `paradata_job` part is not a job crate (not JSON, not an RO-Crate, or edited outside its blocks)                                                   | send the job crate as the last step returned it                                      |
 | 500  | `null`                   | processing failure (a page the model could not classify, or an ensemble member that failed, included), or a record rejected by its own schema          | report it with `detail`; check the log for a model that failed to load               |
 | 503  | `null`                   | the models are still loading, or the replica is shutting down                                                                                          | wait for `/ready` 200, or retry on another replica                                   |
 
@@ -259,15 +263,16 @@ A 200 can carry less than was asked for. Read these before using the result:
 
 ## Configuration (environment)
 
-| Variable              | Default   | Meaning                                                                                                       |
-|-----------------------|-----------|---------------------------------------------------------------------------------------------------------------|
-| `PORT`                | `8000`    | port the service **binds**, and the one `service/healthcheck.py` probes                                       |
-| `HOST`                | `0.0.0.0` | bind address; see the warning below                                                                           |
-| `GRACEFUL_SHUTDOWN_S` | `20`      | seconds uvicorn waits for in-flight requests before closing them                                              |
-| `RELOAD`              | `false`   | filesystem auto-reload — development only, never in a deployment                                              |
-| `LOG_LEVEL`           | `INFO`    | root logger level for the `python -m service.api` start path                                                  |
-| `ALLOWED_ORIGINS`     | `*`       | CSV of CORS origins                                                                                           |
-| `MAX_UPLOAD_MB`       | `10`      | canonical upload limit — no shared default across the five services; `MAX_UPLOAD_BYTES` is read as a fallback |
+| Variable                       | Default   | Meaning                                                                                                       |
+|--------------------------------|-----------|---------------------------------------------------------------------------------------------------------------|
+| `PORT`                         | `8000`    | port the service **binds**, and the one `service/healthcheck.py` probes                                       |
+| `HOST`                         | `0.0.0.0` | bind address; see the warning below                                                                           |
+| `GRACEFUL_SHUTDOWN_S`          | `20`      | seconds uvicorn waits for in-flight requests before closing them                                              |
+| `RELOAD`                       | `false`   | filesystem auto-reload — development only, never in a deployment                                              |
+| `LOG_LEVEL`                    | `INFO`    | root logger level for the `python -m service.api` start path                                                  |
+| `ALLOWED_ORIGINS`              | `*`       | CSV of CORS origins                                                                                           |
+| `MAX_UPLOAD_MB`                | `10`      | canonical upload limit — no shared default across the five services; `MAX_UPLOAD_BYTES` is read as a fallback |
+| `ATRIUM_PARADATA_JOB_ON_RERUN` | `replace` | a re-run of a step on the same inputs in a `paradata_job`: `keep` the earlier run, `fail` with `409`          |
 
 Beyond the shared contract above, this service reads only its [limits](#limits), declared in
 `tool_limits.py`: `service/inference.py`, `service/document_json.py` and
@@ -309,7 +314,9 @@ upload (distribution `original`; for `/predict_document` an office document's re
 and fields the call wrote; the predictions are the answer, not a stored output, so they are not in it. The pages
 classified are a parameter, with the rule they were selected by and its statement (`page_selection`), and
 `/predict_document` lists `pypdfium2` among the run's components. The record carries
-no run data; the service writes no paradata file.
+no run data; the service writes no paradata file. Sent a `paradata_job`, the call returns it with its run in
+page-classification's own block (`atrium_service.job_with_action`); the hub merges the job crate into each stored
+distribution's paradata (`docs/rocrate_export.md` §5.4 in ufal/atrium-project).
 
 ## Shutdown behaviour
 
