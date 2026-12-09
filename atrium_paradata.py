@@ -261,7 +261,9 @@ class ParadataLogger:
     ) -> None:
         self.program = program
         self.paradata_dir = paradata_dir
-        #: The job crate ``finalize()`` adds this run to; ``ATRIUM_PARADATA_JOB`` when not given.
+        #: The job crate ``finalize()`` adds this run to. ``ATRIUM_PARADATA_JOB`` when not given, but only
+        #: for a run that writes its paradata file: a service call (``paradata_dir=None``) is stateless
+        #: and joins only the job crate it is given, so one variable cannot gather every request.
         self.job_crate = job_crate
         self._start_dt = datetime.now(tz=timezone.utc)
         self._run_id = self._start_dt.strftime("%y%m%d-%H%M%S")
@@ -576,7 +578,8 @@ class ParadataLogger:
             with open(out_path, "w", encoding="utf-8") as fh:
                 json.dump(payload, fh, ensure_ascii=False, indent=2)
             print(f"[paradata] Log written → {out_path}", flush=True)
-        add_to_job(payload, self.job_crate)
+        if self.paradata_dir or self.job_crate:
+            add_to_job(payload, self.job_crate)
         return out_path
 
     def __enter__(self) -> "ParadataLogger":

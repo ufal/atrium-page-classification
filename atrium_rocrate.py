@@ -80,7 +80,19 @@ import re
 import sys
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 try:
     import atrium_vocab
@@ -1436,18 +1448,32 @@ def _stage_runs(record: Mapping[str, Any]) -> List[str]:
 
 
 def _step_of(record: Mapping[str, Any]) -> Tuple[Any, ...]:
-    """What makes two runs the same step: the record type, the script (or, without one, the config's
-    keys, which a step's code fixes) and the inputs by name and SHA-512."""
-    config = record.get("config") if isinstance(record.get("config"), Mapping) else {}
-    script = str(config.get("script") or "") or ",".join(sorted(str(k) for k in config))
+    """What makes two runs of one service the same step: the record type and the inputs by name and
+    SHA-512. Not the settings or the interface: a command line and a service call of a step record
+    different config keys (`command`, `endpoint`), and a run with other settings on the same inputs
+    is a re-run that writes the same distribution again."""
     inputs = sorted(
         (str(i.get("name") or ""), str(i.get("sha512") or "")) for i in record.get("inputs") or [] if isinstance(i, Mapping)
     )
-    return (str(record.get("record_type") or ""), script, str(config.get("method") or ""), tuple(inputs))
+    return (str(record.get("record_type") or ""), tuple(inputs))
+
+
+def _precise_time(value: Any) -> str:
+    """A time as UTC with microseconds, for ordering runs: two calls of a service often end within the
+    same second, so the profile's whole seconds (`_timestamp()`) cannot tell which came later."""
+    text = str(value or "").strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
 
 
 def _later(record: Mapping[str, Any]) -> Tuple[str, str]:
-    return (_timestamp(record.get("end_time")) or "", _run_of(record))
+    """The order of two runs: by end time to the microsecond, then by run id."""
+    return (_precise_time(record.get("end_time")), _run_of(record))
 
 
 def _canonical(value: Any) -> Any:
@@ -2230,7 +2256,8 @@ def _selftest(stream: Any = None) -> int:
     if sorted(merged["paradata"]) != ["atr/teitok-xml", RECORD_DISTRIBUTION]:
         problems.append("merge_job() wrote paradata for {}".format(sorted(merged["paradata"])))
     try:
-        merge_job(runs + [dict(runs[1], run_uuid="urn:uuid:00000000-0000-4000-8000-000000000001", end_time="2026-07-25T00:00:00+00:00", config={"x": 1})])
+        extra = {"name": "extra.txt", "sha512": "e" * 128, "stored": False}
+        merge_job(runs + [dict(runs[1], run_uuid="urn:uuid:00000000-0000-4000-8000-000000000001", end_time="2026-07-25T00:00:00+00:00", inputs=list(runs[1]["inputs"]) + [extra])])
         problems.append("merge_job() accepts a record version written twice")
     except MergeError:
         pass

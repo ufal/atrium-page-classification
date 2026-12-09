@@ -697,14 +697,31 @@ class TestJobCrate:
                 job = rc.put_block(job, "ocr-postprocess", [run], on_rerun=policy)
             assert [r["run_uuid"] for r in rc.blocks_of(job)["ocr-postprocess"]] == [_uuid(kept)]
 
+    def test_the_later_of_two_runs_in_one_second_is_told_by_its_microseconds(self, chain):
+        early = dict(chain[1], run_uuid=_uuid(99), end_time="2026-12-09T10:02:30.100000+00:00")
+        late = dict(chain[1], run_uuid=_uuid(21), end_time="2026-12-09T10:02:30.900000+00:00")
+        for order in ([early, late], [late, early]):
+            job = rc.job_crate("C-1")
+            for run in order:
+                job = rc.put_block(job, "ocr-postprocess", [run])
+            assert [r["run_uuid"] for r in rc.blocks_of(job)["ocr-postprocess"]] == [_uuid(21)]
+
     def test_a_rerun_under_fail_is_refused_and_the_policy_comes_from_the_environment(self, chain, monkeypatch):
         job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1]])
         monkeypatch.setenv(rc.ENV_JOB_ON_RERUN, "fail")
         with pytest.raises(rc.JobRerun):
             rc.put_block(job, "ocr-postprocess", [dict(chain[1], run_uuid=_uuid(21))])
-        # Another step, or other inputs, is no re-run.
-        other = dict(chain[1], run_uuid=_uuid(22), config={"script": "score"})
+        # Other inputs are no re-run.
+        other = dict(chain[1], run_uuid=_uuid(22), inputs=[dict(chain[1]["inputs"][0], sha512="7" * 128)])
         assert len(rc.blocks_of(rc.put_block(job, "ocr-postprocess", [other]))["ocr-postprocess"]) == 2
+
+    def test_a_command_line_and_a_service_call_on_the_same_inputs_are_one_step(self, chain):
+        """The step is the record type and the inputs, not the settings or the interface: a command line records
+        `command`, a service call `endpoint`, and either replaces the other."""
+        cli = dict(chain[1], config={"command": "build_record", "score": True})
+        call = dict(chain[1], run_uuid=_uuid(21), config={"endpoint": "/build_record", "score": False}, end_time="2026-12-09T11:00:30+00:00")
+        job = rc.put_block(rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [cli]), "ocr-postprocess", [call])
+        assert [r["run_uuid"] for r in rc.blocks_of(job)["ocr-postprocess"]] == [_uuid(21)]
 
     def test_one_run_twice_is_added_once_and_one_id_with_two_contents_is_refused(self, chain):
         job = rc.put_block(rc.job_crate("C-1"), "ocr-postprocess", [chain[1], chain[1]])
@@ -753,10 +770,27 @@ class TestJobCrate:
         assert record == json.loads(json.dumps(logger.record))
         # A run that cannot join fails the step.
         monkeypatch.setenv("ATRIUM_PARADATA_JOB_ON_RERUN", "fail")
-        again = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=None, version="1.0.0")
+        again = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=str(tmp_path / "pd"), version="1.0.0")
         again.add_input("atr/docproc-json", b"{}")
         with pytest.raises(RuntimeError, match="cannot join the job crate"):
             again.finalize()
+
+    def test_a_service_call_joins_only_the_job_crate_it_is_given(self, tmp_path, monkeypatch):
+        """A run that writes no paradata file is a service call: stateless, it never reads the variable, so
+        a service started with it set cannot gather every request's run into one file."""
+        import atrium_paradata
+
+        shared = tmp_path / "shared.job.json"
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB", str(shared))
+        call = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=None, version="1.0.0")
+        call.add_input("atr/docproc-json", b"{}")
+        assert call.finalize() == "" and not shared.exists()
+        given = tmp_path / "given.job.json"
+        call = atrium_paradata.ParadataLogger("ocr-postprocess", {"script": "build_record"}, paradata_dir=None, version="1.0.0", job_crate=str(given))
+        call.add_input("atr/docproc-json", b"{}")
+        call.finalize()
+        assert list(rc.blocks_of(json.loads(given.read_text(encoding="utf-8")))) == ["ocr-postprocess"]
+        assert not shared.exists()
 
     def test_a_merged_pipeline_run_names_its_own_inputs_and_outputs_and_replaces_its_stages(self, tmp_path, monkeypatch):
         import atrium_paradata

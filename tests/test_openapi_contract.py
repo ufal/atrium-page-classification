@@ -287,7 +287,10 @@ def test_every_operation_returning_paradata_takes_and_returns_the_job_crate(entr
     """atrium-project#84 Q23: an operation whose JSON answer carries the call's ``paradata`` takes the
     document's job crate as ``paradata_job`` (a form part or a JSON member) and returns it as
     ``paradata_job``, with its run added to the service's own block (``atrium_service.job_with_action``).
-    A deprecated operation is left as it is."""
+    Taking it, the operation declares the 409 it answers when the job crate already holds a run of the
+    same step on the same inputs under the ``fail`` policy (``invalid_paradata_job``; the 422 is every
+    operation's). An operation without a request body (a job's result, fetched with GET) only returns
+    it: the job crate came with the job's submission. A deprecated operation is left as it is."""
     spec = _committed(entry)
     missing = []
     for path, method, operation in _operations(spec):
@@ -299,8 +302,12 @@ def test_every_operation_returning_paradata_takes_and_returns_the_job_crate(entr
         if "paradata_job" not in _properties(spec, answer.get("schema")):
             missing.append(f"{method.upper()} {path}: the 200 model has no paradata_job")
         bodies = operation.get("requestBody", {}).get("content", {})
+        if not bodies:
+            continue
         if not any("paradata_job" in _properties(spec, body.get("schema")) for body in bodies.values()):
             missing.append(f"{method.upper()} {path}: the request takes no paradata_job")
+        elif "409" not in operation.get("responses", {}):
+            missing.append(f"{method.upper()} {path}: takes paradata_job and declares no 409 (a refused re-run)")
     assert not missing, "operations returning paradata without the job crate:\n  " + "\n  ".join(missing)
 
 
