@@ -206,6 +206,16 @@
               }
             }
           },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "413": {
             "description": "The request content is over a limit (`reason: limit_exceeded`). Split the input or raise the limit.",
             "content": {
@@ -277,6 +287,16 @@
           },
           "500": {
             "description": "Processing failed. Report it; do not retry blindly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1188,6 +1208,12 @@
             ],
             "title": "Page Selection",
             "description": "Optional: the rule the `pages` were selected by, recorded with its statement in the call's paradata `parameters.page_selection`, so a page without a category reads as not selected (atrium-project#84 decision 4): `forced+figures` (the pages forced to the ATR and the pages with figure blocks), `explicit` (the caller's own list) or `all`. Empty (the default): `explicit` when `pages` is sent, else `all`. `all` with `pages`, or another rule without them, is refused (422)."
+          },
+          "paradata_job": {
+            "type": "string",
+            "contentMediaType": "application/json",
+            "title": "Paradata Job",
+            "description": "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step returned it. The response returns it as `paradata_job` with this call's run added to this service's own block; every other block is left as it was. A re-run of the same step on the same inputs replaces the earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A job crate that is not one is refused with 422 `invalid_paradata_job`."
           }
         },
         "type": "object",
@@ -1235,6 +1261,12 @@
             "title": "Per Model",
             "description": "Also return each model revision's own `topn` categories (`per_model`): with `version=all`, the five ensemble members' votes behind the averaged `predictions` — what the CLI's `--best --save-intermediates` writes, one CSV per model. Default false: the response is as before.",
             "default": false
+          },
+          "paradata_job": {
+            "type": "string",
+            "contentMediaType": "application/json",
+            "title": "Paradata Job",
+            "description": "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step returned it. The response returns it as `paradata_job` with this call's run added to this service's own block; every other block is left as it was. A re-run of the same step on the same inputs replaces the earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A job crate that is not one is refused with 422 `invalid_paradata_job`."
           }
         },
         "type": "object",
@@ -1497,6 +1529,17 @@
               }
             ],
             "description": "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). `object` names the PDF read (the original, or an office document's rendered PDF: `distribution`) and the record version read by SHA-512; `result` names the record written, with the blocks and fields this call wrote."
+          },
+          "paradata_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCrate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request sent `paradata_job`: the document's job crate with this call's run added to page-classification's block; every other block is as it was sent. Pass it to the next step."
           }
         },
         "additionalProperties": true,
@@ -1729,6 +1772,17 @@
             ],
             "title": "Per Model",
             "description": "Only with `per_model=true`: each model revision's own `topn` categories, keyed by revision — the ensemble members' votes behind `predictions` (the CLI's `--best --save-intermediates`); else null."
+          },
+          "paradata_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCrate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request sent `paradata_job`: the document's job crate with this call's run added to page-classification's block; every other block is as it was sent. Pass it to the next step."
           }
         },
         "type": "object",
@@ -1743,6 +1797,31 @@
         ],
         "title": "ImageResponse",
         "description": "`/predict_image`: the categories of one page image, and its record when one was asked for."
+      },
+      "JobCrate": {
+        "properties": {
+          "@context": {
+            "title": "@Context",
+            "description": "The JSON-LD context: RO-Crate 1.2, plus the terms ATRIUM adds."
+          },
+          "@graph": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "@Graph",
+            "description": "The flat graph: the metadata descriptor, the root (the document), and each run's entities."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "@context",
+          "@graph"
+        ],
+        "title": "JobCrate",
+        "description": "The document's job crate (atrium-project#84 Q23): every step's run, one block per service.\n\nAn RO-Crate 1.2 / Process Run Crate 0.5 metadata file whose root is the document. Each run is a\n`CreateAction` built from its paradata record (`paradataRecord`), and only its own service adds to\nits block; the rest of the file is derived from the blocks. Returned as `paradata_job` when the\nrequest carried one, with this call's run added; pass it to the next step as it is.\n`atrium_rocrate.merge_job()` makes the paradata AMČR stores per distribution from it."
       },
       "LimitMeta": {
         "properties": {
@@ -2264,6 +2343,13 @@
     "source_digest_mismatch": {
       "description": "The record sent with the request names the original by its `source.sha512`, and the uploaded file is not that file (HTTP 422): the record would describe one file under another file's identity. Send the original the seed was made for, or a seed made for this file; do not retry unchanged.",
       "statuses": [
+        422
+      ]
+    },
+    "invalid_paradata_job": {
+      "description": "The job crate sent as `paradata_job` cannot take this call's run (atrium-project#84 Q23). HTTP 422 when it is not a job crate: not UTF-8 JSON, not an RO-Crate, or a file that is not the rendering of its blocks (an entity was edited outside its service's block), or the request asked for an answer that cannot carry it (bare XML); `errors` lists what is wrong. HTTP 409 when the service's block already holds a run of the same step on the same inputs and the deployment's re-run policy (`ATRIUM_PARADATA_JOB_ON_RERUN`) is `fail`. Send the job crate as the last step returned it; do not retry unchanged.",
+      "statuses": [
+        409,
         422
       ]
     },
