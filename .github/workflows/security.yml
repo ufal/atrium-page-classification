@@ -22,7 +22,7 @@ jobs:
       contents: read
       packages: read
       security-events: write # Required to upload SARIF to the Security tab
-    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@a27c78fc9f44ee8647cc0e71db557d33b80bba81  # v1
+    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@f5c75be28477b51b761d913fef29812377a8273a  # v1
     # No `secrets:` block: security.reusable.yml consumes no secrets at all
     # (Trivy/SBOM read a public GHCR image, version-check reads the tree).
     # It previously carried `secrets: inherit` for no reason (#18).
