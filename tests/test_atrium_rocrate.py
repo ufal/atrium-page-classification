@@ -911,6 +911,34 @@ class TestMerge:
         assert rc.verify_job_crate(job, full=True) == []
         assert rc.verify_job_crate(job, full=True, expect=["translator"]) == ["no run of translator (expected)"]
 
+    def test_the_original_keeps_the_name_the_workflow_passed(self, chain):
+        """atrium-project#84, 13 December: the original's distribution name is whatever the workflow
+        passes in, and no tool renames it."""
+        chain[0]["inputs"] = [_entry("soubor", "0")]
+        docproc = self._merge(chain, original_name="soubor")["paradata"]["atr/docproc-json"]
+        assert "#soubor@" + _sha("0")[:16] in _by_id(docproc)
+        default = self._merge(chain)["paradata"]["atr/docproc-json"]
+        assert "#soubor@" + _sha("0")[:16] not in _by_id(default)
+
+    def test_a_step_that_renamed_the_original_fails_the_merge(self, chain):
+        with pytest.raises(rc.MergeError, match="names the original 'original', not 'soubor'"):
+            self._merge(chain, original_name="soubor")
+        for wrong in ("atrium/document-json", "a b", "", "https://x"):
+            with pytest.raises(ValueError):
+                rc.distribution_names(wrong)
+
+    def test_the_two_lists_of_distribution_names_agree(self):
+        import atrium_paradata as ap
+
+        assert rc.distribution_names() == rc.AMCR_DISTRIBUTIONS
+        assert set(ap.OTHER_DISTRIBUTIONS) == set(rc.AMCR_DISTRIBUTIONS) - {ap.ORIGINAL_DISTRIBUTION}
+        assert ap.ORIGINAL_DISTRIBUTION == rc.ORIGINAL_NAME
+        assert ap.original_distribution(None) == ap.original_distribution("") == "original"
+        assert ap.original_distribution("soubor/pdf") == "soubor/pdf"
+        for wrong in ("metadata", "a\tb", "x" * 129, "s3://x", 7):
+            with pytest.raises(ValueError):
+                ap.original_distribution(wrong)
+
     def test_write_job_writes_the_views_asked_for(self, chain, tmp_path):
         result = self._merge(chain)
         paths = rc.write_job(result, str(tmp_path))

@@ -108,6 +108,47 @@ RECORD_DISTRIBUTION = "atrium/document-json"
 #: decision 5). A stand-in name until AMČR settles whether, and under which name, it is stored.
 RENDERED_PDF_DISTRIBUTION = "rendered-pdf"
 
+#: The original file's distribution name when the workflow passes none. AMČR's workflow passes the
+#: name it stores the original under, and every tool records the original by that name and never
+#: renames it (atrium-project#84, 13 December: `original_name` in a service, `--original-name` on a
+#: command line, `original_distribution()`).
+ORIGINAL_DISTRIBUTION = "original"
+
+#: The distributions an original cannot be named as: the other AMČR distributions
+#: (`atrium_rocrate.AMCR_DISTRIBUTIONS` without `original`; the shared tests hold the two equal).
+OTHER_DISTRIBUTIONS: Tuple[str, ...] = (
+    "atr/docproc-json",
+    RECORD_DISTRIBUTION,
+    "atr/teitok-xml",
+    "metadata",
+    "metadata-en",
+    RENDERED_PDF_DISTRIBUTION,
+)
+
+#: The longest original's name taken.
+ORIGINAL_NAME_MAX = 128
+
+
+def original_distribution(value: Any = None) -> str:
+    """The original file's distribution name: `value` as the workflow passed it, or
+    ``ORIGINAL_DISTRIBUTION`` when it passed none (``None`` or an empty string).
+
+    Raises ValueError for a name that holds whitespace, a control character or ``://``, is longer
+    than ``ORIGINAL_NAME_MAX``, or is another AMČR distribution's (``OTHER_DISTRIBUTIONS``): such
+    a name would put the original under a wrong or ambiguous identity in the paradata.
+    """
+    if value is None or value == "":
+        return ORIGINAL_DISTRIBUTION
+    if not isinstance(value, str):
+        raise ValueError(f"the original's distribution name must be a string, not {type(value).__name__}")
+    if len(value) > ORIGINAL_NAME_MAX:
+        raise ValueError(f"the original's distribution name is longer than {ORIGINAL_NAME_MAX} characters")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "://" in value:
+        raise ValueError(f"{value!r} is not a distribution name: no whitespace, control characters or '://'")
+    if value in OTHER_DISTRIBUTIONS:
+        raise ValueError(f"{value!r} is another AMČR distribution's name, not the original's")
+    return value
+
 _ENV_RUNNER_IMAGE = "ATRIUM_RUNNER_IMAGE"
 _ENV_RUNNER_REPO = "ATRIUM_RUNNER_REPO"
 _ENV_RUNNER_REF = "ATRIUM_RUNNER_REF"

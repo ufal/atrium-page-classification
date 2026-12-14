@@ -1436,3 +1436,22 @@ Documentation only; no code, test or configuration change.
   `tests/test_run.py`. The fast lane gives 639 passed, 11 skipped. The vendored `test_openapi_contract.py` rule
   passes, and fails on the old routes.
 * **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  2 (a), the evaluation tables' real record ids may stay, labelled as predictions and test results; 5 (a),
+  physical page numbers only; 6 (a), the original's name is whatever the workflow passes in; 8 (b) proposed,
+  pages with drawings stay in page classification (already so: `forced+figures` takes every figure page).
+* **Built (not pushed):**
+  * `result/README.md`: the `FILE` ids are real AMČR records, the class and score columns predictions, the `_EVAL`
+    tables test results; none of it verified AMČR data. `README.md` points to it.
+  * `/predict_image` and `/predict_document` take `original_name`; `distribution` keeps its roles, and `original`
+    is named by the passed name (`input_distribution`); 422 `invalid_original_name`. `service/openapi.json`
+    re-exported (with the torch stub), `service/README.md`, the CONTRIBUTING row.
+  * The tests' born-digital records are numbered `1`…`3` (they were `i`, `ii`, `1`); the label-conflict guard is
+    kept, tested on a record that breaks the rule on purpose.
+  * The shared modules re-vendored.
+* **Checked:** `/predict_document`'s answer gives the stored bytes back (`record_from_answer.py`). The fast lane gives
+  656 passed, 12 skipped; ruff is clean.
+* **Not pushed;** the pins move after the hub merges.

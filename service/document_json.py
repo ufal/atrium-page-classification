@@ -25,10 +25,10 @@ decision 4 has it; `atrium_page_selection` selects them):
 * `parse_page_selection()` / `expand_page_selection()` — the optional `pages` form field
   ("1,3,5-7", 1-based physical pages): only those pages are rendered and classified.
 * `baseline_page_labels()` / `record_page_keys()` — the record's page rows are keyed by the
-  physical page (`pages[].page_index`, record schema 2.0) and carry the printed label in
-  `pages[].page` (`i`, `ii`, `1`, …). The rows are written by `page_index`; `page_categories`
-  is keyed by the label, so a page whose key would be another page's label is refused
-  (`PageLabelConflict`).
+  physical page (`pages[].page_index`, record schema 2.0), and `pages[].page` is that number as a
+  string: ARÚP keeps physical page numbers only, for now (atrium-project#84, 13 December). The rows
+  are written by `page_index`; `page_categories` is keyed by `page`, so a page whose key would be
+  another page's is still refused (`PageLabelConflict`), for a record that breaks the rule.
 * `baseline_media_type()` / `input_distribution()` — which AMČR distribution the uploaded PDF is
   (atrium-project#84 decision 5): the original, or an office document's rendered PDF, the pages
   digital-convert's docproc numbers. Named in the call's paradata `object`.
@@ -115,15 +115,19 @@ def expand_page_selection(ranges: Optional[Sequence[Tuple[int, int]]], page_coun
     return sorted({n for start, end in ranges for n in range(start, end + 1)})
 
 
-#: The original's distribution name: AMČR has not named it yet (atrium-project#84, Q11).
-ORIGINAL_DISTRIBUTION = "original"
-
 try:
-    from atrium_paradata import RENDERED_PDF_DISTRIBUTION
+    from atrium_paradata import ORIGINAL_DISTRIBUTION, RENDERED_PDF_DISTRIBUTION, original_distribution
 except ImportError:  # pragma: no cover - the module is vendored beside this one
     RENDERED_PDF_DISTRIBUTION = "rendered-pdf"
+    ORIGINAL_DISTRIBUTION = "original"
 
-#: The distributions a classified PDF can be: the original (a PDF), or an office document's rendered PDF.
+    def original_distribution(value: Optional[str] = None) -> str:
+        return value or ORIGINAL_DISTRIBUTION
+
+
+#: The roles a classified PDF can have (`distribution`): the original (a PDF), or an office document's
+#: rendered PDF. The original is named in the paradata by the name the workflow passes
+#: (`original_name`, `original` without one; atrium-project#84, 13 December).
 DISTRIBUTIONS: Tuple[str, ...] = (ORIGINAL_DISTRIBUTION, RENDERED_PDF_DISTRIBUTION)
 
 #: An office document's media types (DOCX, DOC, ODT, RTF): its pages are read from digital-convert's
@@ -159,24 +163,27 @@ def baseline_media_type(baseline_bytes: Optional[bytes]) -> Optional[str]:
     return media_type.split(";", 1)[0].strip().lower()
 
 
-def input_distribution(requested: Optional[str], media_type: Optional[str]) -> str:
+def input_distribution(requested: Optional[str], media_type: Optional[str], original_name: Optional[str] = None) -> str:
     """The distribution the uploaded PDF is named by in the paradata `object` (atrium-project#84
     decision 5). Not asked for: an office original's (`OFFICE_MEDIA_TYPES`) rendered PDF, else the
     original; no baseline media type: the original. Asked for: one of `DISTRIBUTIONS`, which must
-    agree with the baseline's media type when there is one (else `DistributionMismatch`)."""
+    agree with the baseline's media type when there is one (else `DistributionMismatch`). The
+    original is named `original_name`, the workflow's name for it (`original` without one;
+    atrium-project#84, 13 December); ValueError for a name that cannot be the original's."""
     expected = None
     if media_type:
         expected = RENDERED_PDF_DISTRIBUTION if media_type in OFFICE_MEDIA_TYPES else ORIGINAL_DISTRIBUTION
     if requested is None or not str(requested).strip():
-        return expected or ORIGINAL_DISTRIBUTION
-    requested = str(requested).strip()
-    if requested not in DISTRIBUTIONS:
-        raise ValueError(f"{requested!r} is not one of {', '.join(DISTRIBUTIONS)}")
-    if expected is not None and requested != expected:
-        raise DistributionMismatch(
-            f"{requested!r} does not fit the record's original ({media_type}): its PDF is the {expected!r} distribution"
-        )
-    return requested
+        role = expected or ORIGINAL_DISTRIBUTION
+    else:
+        role = str(requested).strip()
+        if role not in DISTRIBUTIONS:
+            raise ValueError(f"{role!r} is not one of {', '.join(DISTRIBUTIONS)}")
+        if expected is not None and role != expected:
+            raise DistributionMismatch(
+                f"{role!r} does not fit the record's original ({media_type}): its PDF is the {expected!r} distribution"
+            )
+    return original_distribution(original_name) if role == ORIGINAL_DISTRIBUTION else role
 
 
 def baseline_page_labels(baseline_bytes: Optional[bytes]) -> Dict[int, str]:

@@ -419,6 +419,18 @@ class RemovedInSchema2(RuntimeError):
 # ──────────────────────────────────────────────────────────────────────────────
 
 
+def record_bytes(record: Dict[str, Any]) -> bytes:
+    """The record as it is stored: exactly the bytes `DocumentRecord.finalize()` writes.
+
+    UTF-8, `ensure_ascii=False`, two-space indentation, keys in the record's own order, no final
+    newline. AMČR stores the record as these bytes, and its paradata name them by SHA-512
+    (atrium-project#84, 13 December: answer 4). A service returns the record inside JSON; parsing
+    that answer and passing the record here gives the bytes back, so the pipeline can check the
+    SHA-512 before it hands the record over (hub `scripts/record_from_answer.py`).
+    """
+    return json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 class DocumentRecord:
     """
     One document's aggregate record, opened by one tool for one contribution.
@@ -842,8 +854,8 @@ class DocumentRecord:
         # Write-then-rename: a crash mid-write must never leave a corrupt record for
         # the next tool's load_document() to trip over.
         tmp_path = f"{path}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(self.to_dict(), fh, ensure_ascii=False, indent=2)
+        with open(tmp_path, "wb") as fh:
+            fh.write(record_bytes(self.to_dict()))
         os.replace(tmp_path, path)
 
         self._finalised = True
@@ -913,6 +925,8 @@ def _migrate_1_to_2(record: Dict[str, Any]) -> Dict[str, Any]:
       an empty page loses its page score (D18 rule 7);
       a canvas with no unit gets 1.x's default, `px`; a line with a box gets `bbox_precision:
       measured`;
+    * a printed page label (`i`, `A-1`) becomes the physical page number, `page_index` as a string,
+      and every row that names the page follows (`_physical_pages()`; atrium-project#84, 13 December);
     * a `quality_summary` is recomputed (`quality_summary()`): it reads the rows rewritten above.
     """
     out = {k: v for k, v in record.items() if k not in REMOVED_BLOCKS}
@@ -1004,12 +1018,52 @@ def _migrate_1_to_2(record: Dict[str, Any]) -> Dict[str, Any]:
                 row["canvas"] = {**canvas, "unit": "px"}
             migrated_pages.append(row)
         out["pages"] = migrated_pages
+        _physical_pages(out)
 
     if isinstance(out.get("quality_summary"), dict):  # a read-out of the rows just rewritten
         out["quality_summary"] = quality_summary(out)
 
     out["schema_version"] = "2.0"
     return out
+
+
+def _physical_pages(out: Dict[str, Any]) -> None:
+    """Rename every page of a migrated record to its physical number, in place (`page_problems()`).
+
+    2.0 keeps physical page numbers only (atrium-project#84, 13 December), so a 1.x printed label
+    (`i`) becomes `str(page_index)`, and `lines[]`, `entities[]`, `enrichment.items[]` (with their
+    citations' page), `keywords.pages[]` and the keys of `page_categories` follow. A row naming a
+    page the record does not list keeps what it named: `validate_document()` reports it.
+    """
+    renamed: Dict[str, str] = {}
+    for row in out.get("pages") or []:
+        if isinstance(row, dict) and row.get("page") is not None and isinstance(row.get("page_index"), int):
+            old, new = _key_value(row["page"]), str(row["page_index"])
+            if old != new:
+                renamed[old] = new
+                row["page"] = new
+    if not renamed:
+        return
+
+    def follow(rows: Any) -> Any:
+        if not isinstance(rows, list):
+            return rows
+        for row in rows:
+            if isinstance(row, dict) and row.get("page") is not None and _key_value(row["page"]) in renamed:
+                row["page"] = renamed[_key_value(row["page"])]
+        return rows
+
+    follow(out.get("lines"))
+    follow(out.get("entities"))
+    enrichment = out.get("enrichment")
+    if isinstance(enrichment, dict):
+        follow(enrichment.get("items"))
+    keywords = out.get("keywords")
+    if isinstance(keywords, dict):
+        follow(keywords.get("pages"))
+    categories = out.get("page_categories")
+    if isinstance(categories, dict):
+        out["page_categories"] = {renamed.get(_key_value(k), k): v for k, v in categories.items()}
 
 
 def migrate_document(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -1077,8 +1131,9 @@ def load_schema() -> Dict[str, Any]:
 def validate_document(record: Dict[str, Any]) -> None:
     """
     Validate a record against the canonical schema (the current major), then check that every
-    line reference resolves (`line_key_problems()`). Raises `jsonschema.ValidationError` on
-    either failure, returns None on pass.
+    line reference resolves (`line_key_problems()`), that every page is a physical page number of
+    the record (`page_problems()`) and that every further keyword term has its concept IDs
+    (`term_problems()`). Raises `jsonschema.ValidationError` on any failure, returns None on pass.
 
     A record of an older major fails here: read it with `load_document()`, or pass it through
     `migrate_document()` first. `jsonschema` is an optional import: without it this raises
@@ -1093,10 +1148,14 @@ def validate_document(record: Dict[str, Any]) -> None:
             "(requirements-test.txt / requirements_digital.txt) rather than skipping the gate."
         ) from exc
     jsonschema.validate(record, load_schema())
-    problems = line_key_problems(record)
-    if problems:
-        shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
-        raise jsonschema.ValidationError(f"{len(problems)} line reference(s) name no lines[] row: {shown}")
+    for problems, what in (
+        (line_key_problems(record), "line reference(s) name no lines[] row"),
+        (page_problems(record), "page(s) are not the record's physical page numbers"),
+        (term_problems(record), "keyword term(s) lack their concept IDs"),
+    ):
+        if problems:
+            shown = "; ".join(problems[:5]) + (f"; and {len(problems) - 5} more" if len(problems) > 5 else "")
+            raise jsonschema.ValidationError(f"{len(problems)} {what}: {shown}")
 
 
 def line_key_problems(record: Dict[str, Any]) -> List[str]:
@@ -1126,6 +1185,77 @@ def line_key_problems(record: Dict[str, Any]) -> List[str]:
                 continue
             if (_key_value(row.get("page")), _key_value(row.get("line"))) not in keys:
                 problems.append(f"{where}[{position}] names page {row.get('page')!r}, line {row.get('line')!r}")
+    return problems
+
+
+def page_problems(record: Dict[str, Any]) -> List[str]:
+    """The pages that are not the record's physical page numbers (atrium-project#84, 13 December).
+
+    ARÚP keeps physical page numbers only, for now: a `pages[]` row's `page` is its `page_index` as
+    a string, and every other page a record names (`lines[]`, `entities[]`, `enrichment.items[]`,
+    `keywords.pages[]`, the keys of `page_categories`) is one of those. A printed label (`iv`) is
+    therefore a problem wherever it appears. A record without `pages[]` (a seed, or a text a tool
+    enriched without the record builder) has no page to name, so only its rows are checked against
+    each other: nothing. `validate_document()` raises on any; an empty list means every page holds.
+    """
+    pages = record.get("pages")
+    if not isinstance(pages, list) or not pages:
+        return []
+    problems: List[str] = []
+    known = set()
+    for position, row in enumerate(pages):
+        if not isinstance(row, dict):
+            continue
+        index, page = row.get("page_index"), row.get("page")
+        is_index = isinstance(index, int) and not isinstance(index, bool)
+        if page is None:
+            if is_index:  # a row without `page` is named by its physical number
+                known.add(_key_value(str(index)))
+            continue
+        if is_index and str(page) != str(index):
+            problems.append(f"pages[{position}] has page {page!r} for page_index {index}")
+        known.add(_key_value(page))
+    if not known:
+        return problems
+    enrichment = record.get("enrichment")
+    keywords = record.get("keywords")
+    blocks = (
+        ("lines", record.get("lines")),
+        ("entities", record.get("entities")),
+        ("enrichment.items", enrichment.get("items") if isinstance(enrichment, dict) else None),
+        ("keywords.pages", keywords.get("pages") if isinstance(keywords, dict) else None),
+    )
+    for where, rows in blocks:
+        for position, row in enumerate(rows if isinstance(rows, list) else []):
+            if not isinstance(row, dict) or row.get("page") is None:
+                continue
+            if _key_value(row.get("page")) not in known:
+                problems.append(f"{where}[{position}] names page {row.get('page')!r}, not a page of the record")
+    categories = record.get("page_categories")
+    for page in categories if isinstance(categories, dict) else {}:
+        if _key_value(page) not in known:
+            problems.append(f"page_categories names page {page!r}, not a page of the record")
+    return problems
+
+
+def term_problems(record: Dict[str, Any]) -> List[str]:
+    """The keyword terms written without their concept IDs (atrium-project#84, 13 December).
+
+    AMČR stores up to three vocabulary terms a line, each with its concept IDs. The schema requires
+    `additional_category_ids` beside `additional_categories`; this checks what a schema cannot: one
+    list of IDs per further term, in the same order. `validate_document()` raises on any.
+    """
+    enrichment = record.get("enrichment")
+    items = enrichment.get("items") if isinstance(enrichment, dict) else None
+    problems: List[str] = []
+    for position, item in enumerate(items if isinstance(items, list) else []):
+        if not isinstance(item, dict):
+            continue
+        terms, ids = item.get("additional_categories"), item.get("additional_category_ids")
+        if isinstance(terms, list) and isinstance(ids, list) and len(terms) != len(ids):
+            problems.append(
+                f"enrichment.items[{position}] has {len(terms)} further term(s) and {len(ids)} list(s) of IDs"
+            )
     return problems
 
 

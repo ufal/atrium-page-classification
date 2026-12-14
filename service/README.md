@@ -106,6 +106,7 @@ labels as `categories`.
 | `document_json`     | none       | A baseline **ATRIUM document record** to add to (the service equivalent of the command line's `--document-json`), or an AMČR seed (`doc_id`, `source`). One that cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major) is refused with `422` `invalid_record` before any model runs. An empty part means "no baseline" but still asks for a record, which then holds only this tool's blocks. |
 | `document_json_out` | `false`    | Boolean. Return a record even when no baseline is uploaded (the equivalent of `--document-json-out`): a standalone record with this tool's blocks only, its page rows keyed by `page_index`.                                                                                                                                                                                                                             |
 | `paradata_job`      | none       | The document's **job crate** (atrium-project#84): the call adds its run to page-classification's block and returns the crate as `paradata_job`, every other block as sent. One that is not a job crate is refused with `422` `invalid_paradata_job` before any model runs; a re-run of this step on the same inputs follows `ATRIUM_PARADATA_JOB_ON_RERUN` (`fail`: `409`).                                              |
+| `original_name`     | `original` | The original file's AMČR distribution name, as the workflow stores it (atrium-project#84, 13 December): the paradata name the upload by it, unchanged (for `/predict_document`, when the PDF is the original, not `rendered-pdf`). A name with whitespace, a control character or `://`, over 128 characters, or another AMČR distribution's is refused with `422` `invalid_original_name`.                              |
 | `per_model`         | `false`    | Boolean. Also return each model revision's own `topn` categories in `per_model` (per page for `/predict_document`): with `version=all`, the five votes behind the averaged `predictions`, as the command line's `--best --save-intermediates` writes them. When false, `per_model` is `null`.                                                                                                                            |
 
 ```bash
@@ -211,6 +212,7 @@ for request-validation problems.
 | 422  | `null`                   | `cause: page_label_conflict`: a page has no label in the `document_json` record, and its position is another page's label (`/predict_document`)        | send a record with a labelled row for every page classified                          |
 | 409  | `invalid_paradata_job`   | the `paradata_job` already holds a run of this step on the same inputs, and `ATRIUM_PARADATA_JOB_ON_RERUN` is `fail`                                   | send the job crate as the last step returned it, or change the policy                |
 | 422  | `invalid_paradata_job`   | the `paradata_job` part is not a job crate (not JSON, not an RO-Crate, or edited outside its blocks)                                                   | send the job crate as the last step returned it                                      |
+| 422  | `invalid_original_name`  | `original_name` cannot be the original's: whitespace, a control character or `://`, over 128 characters, or another AMČR distribution's name           | send the name AMČR stores the original under, or none                                |
 | 500  | `null`                   | processing failure (a page the model could not classify, or an ensemble member that failed, included), or a record rejected by its own schema          | report it with `detail`; check the log for a model that failed to load               |
 | 503  | `null`                   | the models are still loading, or the replica is shutting down                                                                                          | wait for `/ready` 200, or retry on another replica                                   |
 
@@ -308,7 +310,7 @@ and concurrent requests queue only for the rendering.
 
 **Paradata.** Every successful call returns `paradata`, the call's Process Run Crate `CreateAction` (paradata 3.0),
 built by `atrium_rocrate.action_from_paradata()` as in the other ATRIUM services. `object` is the
-upload (distribution `original`; for `/predict_document` an office document's rendered PDF is `rendered-pdf`, see
+upload (by `original_name`, else `original`; for `/predict_document` an office document's rendered PDF is `rendered-pdf`, see
 `distribution`; it is named `stored: false`) and, when one was sent, the record version read
 (`atrium/document-json`), each by SHA-512. `result` is the record written, when one was asked for, with the blocks
 and fields the call wrote; the predictions are the answer, not a stored output, so they are not in it. The pages

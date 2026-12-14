@@ -21,6 +21,15 @@ The pages of `small_data_samples` come from theses, slides, our own papers and w
 training data, and their folders were never checked as evaluation labels. The columns of each table are explained in
 [docs/reference/outputs.md](../docs/reference/outputs.md).
 
+## Real record ids: predictions and test results, not AMČR data
+
+The `FILE` column of the evaluation tables (`*_EVAL*.csv`, `*_RAW.csv`, `*_TOP-1.csv` of 2025-07) names real AMČR
+records (`CTX…`) and their pages. What these tables say about them is **model output**: the `CLASS-*`, `SCORE-*` and
+`CATEGORY` columns are predictions of the model the file name gives, and an `_EVAL` table is a test result, the
+predictions beside the annotation they were scored against (`TRUE`). None of it is verified AMČR data: do not reuse a
+predicted category as a record's label, or a table as a description of a record (ARÚP on atrium-project#84,
+13 December). The demonstration tables of `small_data_samples` name no AMČR record.
+
 ## License of these files
 
 The demonstration tables carry predictions only, no annotation; the sample pages they describe are CC BY-NC 4.0

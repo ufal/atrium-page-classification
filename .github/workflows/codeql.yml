@@ -33,4 +33,4 @@ jobs:
       security-events: write
       actions: read
       contents: read
-    uses: ufal/atrium-project/.github/workflows/codeql.reusable.yml@1d6163a3b963e5640fd26375c6b1383c40f37ab9  # v1
+    uses: ufal/atrium-project/.github/workflows/codeql.reusable.yml@a27c78fc9f44ee8647cc0e71db557d33b80bba81  # v1
