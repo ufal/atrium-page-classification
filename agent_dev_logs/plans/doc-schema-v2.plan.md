@@ -21,6 +21,8 @@
 > This file is the repository's slice only. It replaces the 11-11 slice of the same name, which had the classifier
 > on every PDF and image; 12 November changes that._
 
+**Status (2026-12-14)**: 🟡 **ARÚP's answers of 13 December (atrium-project#84), built here (not pushed): `result/README.md` labels the evaluation tables' real ids as predictions and test results; `original_name` on both predict operations; physical page numbers in the tests' records. The pins move after the hub merges. See DEVLOG 12-14.**
+
 **Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): paradata file names that cannot collide (`<run_id>-<8 hex>_<program>.json`). See "Status — 11-30".**
 
 **Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and

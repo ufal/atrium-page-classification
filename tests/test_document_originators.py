@@ -48,8 +48,11 @@ from atrium_document import (
     load_document,
     merge_document_records,
     migrate_document,
+    page_problems,
     quality_summary,
+    record_bytes,
     same_program,
+    term_problems,
     validate_baseline,
     validate_document,
 )
@@ -431,19 +434,30 @@ def test_a_1x_record_migrates_to_a_valid_2_0_one():
 
 def test_migration_renumbers_lines_from_1_and_the_entities_follow():
     migrated = migrate_document(_v1_digital())
-    assert [(r["page"], r["line"]) for r in migrated["lines"]] == [("i", 1), ("2", 1)]
-    assert migrated["entities"][0]["line"] == 1
+    assert [(r["page"], r["line"]) for r in migrated["lines"]] == [("1", 1), ("2", 1)]
+    assert (migrated["entities"][0]["page"], migrated["entities"][0]["line"]) == ("1", 1)
+
+
+def test_migration_gives_printed_labels_their_physical_number():
+    """atrium-project#84, 13 December: physical page numbers only. 1.x's printed `i` becomes the
+    page's `page_index`, and every row naming it follows, the page categories' keys too."""
+    record = _v1_digital()
+    record["page_categories"] = {"i": "TEXT", "2": "DRAW"}
+    migrated = migrate_document(record)
+    assert [p["page"] for p in migrated["pages"]] == ["1", "2"]
+    assert migrated["page_categories"] == {"1": "TEXT", "2": "DRAW"}
+    validate_document(migrated)
 
 
 def test_migration_drops_decode_verdicts_and_layout_but_keeps_text():
     first, second = migrate_document(_v1_digital())["lines"]
-    assert first == {"page": "i", "line": 1, "text": "a", "bbox": [1, 2, 3, 4], "categ": "Clear", "text_source": "text-layer", "bbox_precision": "measured"}
+    assert first == {"page": "1", "line": 1, "text": "a", "bbox": [1, 2, 3, 4], "categ": "Clear", "text_source": "text-layer", "bbox_precision": "measured"}
     assert second == {"page": "2", "line": 1, "text": "b", "text_source": "text-layer"}
 
 
 def test_migration_fills_the_page_index_status_and_canvas_unit():
     pages = migrate_document(_v1_digital())["pages"]
-    assert pages[0] == {"page": "i", "canvas": {"width": 612, "height": 792, "unit": "px"}, "page_index": 1, "content_status": "text"}
+    assert pages[0] == {"page": "1", "canvas": {"width": 612, "height": 792, "unit": "px"}, "page_index": 1, "content_status": "text"}
     assert pages[1] == {"page": "2", "page_index": 2, "content_status": "text"}
 
 
@@ -535,3 +549,63 @@ def test_a_run_that_raises_is_recorded_as_failed(tmp_path):
         with logger:
             raise RuntimeError("the ATR failed")
     assert logger.record["action_status"] == "failed" and "the ATR failed" in logger.record["error"]
+
+
+# ── ARÚP's answers of 13 December (atrium-project#84) ────────────────────────
+
+
+def test_a_page_is_its_physical_number(tmp_path):
+    """Answer 5: physical page numbers only. A printed label on a page, or a row naming a page the
+    record does not have, fails validation."""
+    record = _built(tmp_path).to_dict()
+    assert page_problems(record) == []
+    validate_document(record)
+    labelled = copy.deepcopy(record)
+    labelled["pages"][0]["page"] = "i"
+    labelled["lines"][0]["page"] = "i"
+    assert page_problems(labelled) == ["pages[0] has page 'i' for page_index 1"]
+    with pytest.raises(_schema_error(), match="physical page numbers"):
+        validate_document(labelled)
+    cited = copy.deepcopy(record)
+    cited["enrichment"] = {"items": [{"page": "iv", "teater_category": "kostel", "teater_category_ids": []}]}
+    cited["page_categories"] = {"3": "TEXT"}
+    assert page_problems(cited) == [
+        "enrichment.items[0] names page 'iv', not a page of the record",
+        "page_categories names page '3', not a page of the record",
+    ]
+
+
+def test_a_further_term_carries_its_concept_ids(tmp_path):
+    """Answer 1: AMČR stores up to three terms a line, each with its concept IDs."""
+    record = _built(tmp_path).to_dict()
+    ids = [{"source": "amcr", "id": "HES-000001"}]
+    item = {"page": "1", "line": 1, "teater_category": "sonda", "teater_category_ids": ids}
+    record["enrichment"] = {"items": [dict(item, additional_categories=["výkop", "řez"], additional_category_ids=[ids, ids])]}
+    validate_document(record)
+    three_more = copy.deepcopy(record)
+    three_more["enrichment"]["items"][0]["additional_categories"].append("vrstva")
+    three_more["enrichment"]["items"][0]["additional_category_ids"].append(ids)
+    with pytest.raises(_schema_error()):
+        validate_document(three_more)
+    no_ids = copy.deepcopy(record)
+    del no_ids["enrichment"]["items"][0]["additional_category_ids"]
+    with pytest.raises(_schema_error()):
+        validate_document(no_ids)
+    short = copy.deepcopy(record)
+    short["enrichment"]["items"][0]["additional_category_ids"] = [ids]
+    assert term_problems(short) == ["enrichment.items[0] has 2 further term(s) and 1 list(s) of IDs"]
+    with pytest.raises(_schema_error(), match="concept IDs"):
+        validate_document(short)
+
+
+def test_the_stored_bytes_come_back_from_a_json_answer(tmp_path):
+    """Answer 4: AMČR stores the record exactly as the builder writes it. A service returns it
+    inside JSON; `record_bytes()` of the parsed record gives the stored bytes back."""
+    doc = _built(tmp_path)
+    doc.set_block("content", {"text": "Náčrt sondy, 1,5 m — „hrob“ 0.1 1e-07"})
+    path = doc.finalize()
+    stored = open(path, "rb").read()
+    assert stored == record_bytes(json.loads(stored))
+    assert not stored.endswith(b"\n")
+    answer = json.dumps({"document_json": json.loads(stored), "paradata": {}}, separators=(",", ":"))
+    assert record_bytes(json.loads(answer)["document_json"]) == stored

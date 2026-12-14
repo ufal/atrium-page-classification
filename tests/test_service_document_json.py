@@ -780,8 +780,9 @@ class TestLimits:
 
 # ── the `pages` selection and the record's own page labels ──────────────────────────────────
 # The pipeline sends the `needs_atr` pages of a document (H3) with the record the record builder
-# made. That record names its pages by their printed labels (`i`, `ii`, `1`, …) with the physical
-# page in `pages[].page_index`, the key of every page row (record schema 2.0, H2).
+# made. That record names its pages by their physical numbers, `pages[].page` equal to
+# `pages[].page_index`, the key of every page row (record schema 2.0, H2; ARÚP keeps no printed labels
+# for now, atrium-project#84, 13 December).
 
 from service.document_json import (  # noqa: E402
     PageLabelConflict,
@@ -793,7 +794,8 @@ from service.document_json import (  # noqa: E402
 
 
 def _born_digital_baseline(doc_id="C-202000543A-DT-27"):
-    """A born-digital record as the record builder writes it: labelled pages with `page_index`.
+    """A born-digital record as the record builder writes it: pages keyed by their physical number,
+    `page` equal to `page_index` (ARÚP keeps no printed labels for now, atrium-project#84, 13 December).
 
     Built through `DocumentRecord` as the record builder (`ocr-postprocess`), so it is the shape
     (and the validity) of a real one rather than a hand-written approximation.
@@ -806,15 +808,15 @@ def _born_digital_baseline(doc_id="C-202000543A-DT-27"):
     record.merge_block(
         "pages",
         [
-            {"page": "i", "page_index": 1, "canvas": canvas, "content_status": "text"},
-            {"page": "ii", "page_index": 2, "canvas": canvas, "content_status": "empty"},
-            {"page": "1", "page_index": 3, "canvas": canvas, "content_status": "empty"},
+            {"page": "1", "page_index": 1, "canvas": canvas, "content_status": "text"},
+            {"page": "2", "page_index": 2, "canvas": canvas, "content_status": "empty"},
+            {"page": "3", "page_index": 3, "canvas": canvas, "content_status": "empty"},
         ],
         key_fields=["page_index"],
     )
     record.merge_block(
         "lines",
-        [{"page": "i", "line": 1, "text": "Zpráva o výzkumu", "text_source": "text-layer"}],
+        [{"page": "1", "line": 1, "text": "Zpráva o výzkumu", "text_source": "text-layer"}],
         key_fields=["page", "line"],
     )
     data = record.to_dict()
@@ -855,7 +857,7 @@ class TestPageSelection:
 class TestRecordPageKeys:
     def test_a_born_digital_baseline_names_its_pages_by_page_index(self):
         labels = baseline_page_labels(json.dumps(_born_digital_baseline()).encode())
-        assert labels == {1: "i", 2: "ii", 3: "1"}
+        assert labels == {1: "1", 2: "2", 3: "3"}
 
     def test_a_baseline_without_page_index_maps_nothing(self):
         """Read leniently, before any migration: rows without `page_index` give no labels."""
@@ -916,10 +918,10 @@ class TestPredictDocumentPagesAndLabels:
         response = self._post(client, baseline=baseline)
         assert response.status_code == 200, response.text
         body = response.json()
-        assert [(p["page_index"], p["page"]) for p in body["pages"]] == [(1, "i"), (2, "ii"), (3, "1")]
+        assert [(p["page_index"], p["page"]) for p in body["pages"]] == [(1, "1"), (2, "2"), (3, "3")]
         record = body["document_json"]
-        assert record["page_categories"] == {"i": "TEXT", "ii": "TEXT", "1": "TEXT"}
-        assert [p["page"] for p in record["pages"]] == ["i", "ii", "1"], "no page row invented"
+        assert record["page_categories"] == {"1": "TEXT", "2": "TEXT", "3": "TEXT"}
+        assert [p["page"] for p in record["pages"]] == ["1", "2", "3"], "no page row invented"
         for before, after in zip(baseline["pages"], record["pages"]):
             assert {k: after[k] for k in before} == before, "the converter's fields are untouched"
             assert after["category"] == "TEXT"
@@ -930,9 +932,9 @@ class TestPredictDocumentPagesAndLabels:
         response = self._post(client, {"pages": "3"}, baseline=_born_digital_baseline())
         assert response.status_code == 200, response.text
         body = response.json()
-        assert body["pages"] == [{"page_index": 3, "page": "1", "predictions": PREDS, "models_used": ["v4.3"]}]
+        assert body["pages"] == [{"page_index": 3, "page": "3", "predictions": PREDS, "models_used": ["v4.3"]}]
         record = body["document_json"]
-        assert record["page_categories"] == {"1": "TEXT"}
+        assert record["page_categories"] == {"3": "TEXT"}
         assert [p.get("category") for p in record["pages"]] == [None, None, "TEXT"]
 
     def test_a_position_that_is_another_pages_label_is_refused(self, client, fake_pdfium):

@@ -153,7 +153,8 @@ the models and the service are unchanged.
   [`run.py`](https://github.com/ufal/atrium-page-classification/blob/research/run.py) and [`classifier.py`](https://github.com/ufal/atrium-page-classification/blob/research/classifier.py); the [training page](https://github.com/ufal/atrium-page-classification/blob/research/docs/training.md), the
   [evaluation pages](https://github.com/ufal/atrium-page-classification/tree/research/docs/evaluation), [`result/stats/`](https://github.com/ufal/atrium-page-classification/tree/research/result/stats), [`result/plots/`](https://github.com/ufal/atrium-page-classification/tree/research/result/plots),
   `result/ARUB_averaged_SHORT.csv`, `result/ARUP_averaged_SHORT.csv` and `model_accuracies_new.csv`. The
-  `result/tables/` of the released models stay here.
+  `result/tables/` of the released models stay here: the AMČR record ids in them carry predictions and test
+  results, not verified AMČR data ([result/README.md](result/README.md#real-record-ids-predictions-and-test-results-not-amčr-data)).
 - **The YOLO backend** (`--yolo`, Ultralytics, AGPL-3.0): [`yolo_classifier.py`](https://github.com/ufal/atrium-page-classification/blob/research/yolo_classifier.py).
 - **The data-preparation and analysis scripts:** [`data_scripts/`](https://github.com/ufal/atrium-page-classification/tree/research/data_scripts) (the `unix/` and `windows/`
   converters, `compare_pdf_rasterisers.py`, `eval_by_document_overlap.py`, `collect_evaluation.py`,

@@ -1340,6 +1340,8 @@ def write_crate(crate: Dict[str, Any], out_dir: str) -> str:
 
 #: AMČR's distribution names (contract §6, atrium-project#84). A distribution's paradata names
 #: these only; a command line's files (a page image, a table, a CoNLL-U file) stay in the job crate.
+#: `original` is the default name of the original file: the workflow may pass another
+#: (`merge_job(original_name=…)`, atrium-project#84, 13 December), which then takes its place.
 AMCR_DISTRIBUTIONS: Tuple[str, ...] = (
     "original",
     "atr/docproc-json",
@@ -1349,6 +1351,21 @@ AMCR_DISTRIBUTIONS: Tuple[str, ...] = (
     "metadata-en",
     "rendered-pdf",
 )
+
+#: The original file's distribution name when the workflow passes none.
+ORIGINAL_NAME = "original"
+
+
+def distribution_names(original_name: Optional[str] = None) -> Tuple[str, ...]:
+    """`AMCR_DISTRIBUTIONS`, with the original under the name the workflow passed (`original` when
+    it passed none). Raises ValueError for a name that is another distribution's, holds whitespace or
+    `://`, or is empty (`atrium_paradata.original_distribution()` applies the same rule to a tool)."""
+    name = ORIGINAL_NAME if original_name is None else str(original_name)
+    others = tuple(n for n in AMCR_DISTRIBUTIONS if n != ORIGINAL_NAME)
+    if not name or name in others or "://" in name or any(c.isspace() or ord(c) < 32 for c in name):
+        raise ValueError("{!r} cannot name the original file's distribution".format(name))
+    return (name,) + others
+
 
 #: What `put_block()` does with a run when the service's block already holds a run of the same step
 #: on the same inputs: `replace` keeps the later one (by end time, then run id), `keep` the earlier
@@ -1682,14 +1699,14 @@ def verify_job_crate(crate: Any, *, full: bool = False, **merge_options: Any) ->
     return problems
 
 
-def _project(record: Mapping[str, Any], projection: str) -> Dict[str, Any]:
-    """The record with only AMČR distributions among its inputs and outputs (and its stages'), or as
-    it is with the `all` projection."""
+def _project(record: Mapping[str, Any], projection: str, names: Tuple[str, ...] = AMCR_DISTRIBUTIONS) -> Dict[str, Any]:
+    """The record with only AMČR distributions (`names`) among its inputs and outputs (and its
+    stages'), or as it is with the `all` projection."""
     if projection == "all":
         return dict(record)
 
     def keep(entries: Any) -> List[Dict[str, Any]]:
-        return [dict(e) for e in entries or [] if isinstance(e, Mapping) and e.get("name") in AMCR_DISTRIBUTIONS]
+        return [dict(e) for e in entries or [] if isinstance(e, Mapping) and e.get("name") in names]
 
     out = dict(record, inputs=keep(record.get("inputs")), outputs=keep(record.get("outputs")))
     if record.get("pipeline_stages"):
@@ -1700,12 +1717,21 @@ def _project(record: Mapping[str, Any], projection: str) -> Dict[str, Any]:
     return out
 
 
-def _versions(entries: Any) -> List[Tuple[str, str, bool]]:
+def _versions(entries: Any, names: Tuple[str, ...] = AMCR_DISTRIBUTIONS) -> List[Tuple[str, str, bool]]:
     return [
         (str(e.get("name")), str(e.get("sha512")), bool(e.get("stored", True)))
         for e in entries or []
-        if isinstance(e, Mapping) and e.get("name") in AMCR_DISTRIBUTIONS
+        if isinstance(e, Mapping) and e.get("name") in names
     ]
+
+
+def _entry_names(record: Mapping[str, Any]) -> Set[str]:
+    """Every distribution name a record's inputs and outputs (and its stages') carry."""
+    out: Set[str] = set()
+    for holder in [record] + [s for s in record.get("pipeline_stages") or [] if isinstance(s, Mapping)]:
+        for key in ("inputs", "outputs"):
+            out.update(str(e["name"]) for e in holder.get(key) or [] if isinstance(e, Mapping) and e.get("name"))
+    return out
 
 
 def _dependency_order(runs: Iterable[str], reads, writer_of, records) -> List[str]:
@@ -1760,6 +1786,7 @@ def merge_job(
     expect: Iterable[str] = (),
     on_rerun: Optional[str] = None,
     projection: str = "distributions",
+    original_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """One document's runs as what AMČR stores: `{"job": job crate, "paradata": {distribution: crate}}`.
 
@@ -1774,7 +1801,10 @@ def merge_job(
       read), in data order. A step whose output reaches nothing stored stays in the job crate;
     * a step that writes the version it read did not write it (an unchanged write is no write).
 
-    `projection` (`PROJECTIONS`) keeps distributions only, or every file for debugging. `expect`
+    `projection` (`PROJECTIONS`) keeps distributions only, or every file for debugging.
+    `original_name` is the original file's distribution name as the workflow passed it to every step
+    (`original` by default, `distribution_names()`); a step that named the original otherwise is a
+    problem, since no tool renames it (atrium-project#84, 13 December). `expect`
     names the services that must have run. Raises `MergeError` listing every problem: an incomplete
     or failed run, a version written twice, a step reading two versions of what it writes, a fork, a
     cycle, a stored version no step wrote or with another SHA-512, a missing service, a run id with
@@ -1782,6 +1812,7 @@ def merge_job(
     """
     if projection not in PROJECTIONS:
         raise ValueError("projection must be one of {}, not {!r}".format(PROJECTIONS, projection))
+    names = distribution_names(original_name)
     policy = on_rerun or os.environ.get(ENV_JOB_ON_RERUN, "").strip() or DEFAULT_RERUN
     problems: List[str] = []
     blocks: Dict[str, List[Dict[str, Any]]] = {}
@@ -1805,7 +1836,15 @@ def merge_job(
             problems.append("no run of {} (expected)".format(service))
 
     records = {_run_of(r): r for r in _ordered_records(blocks)}
-    projected = {run: _project(r, projection) for run, r in records.items()}
+    if names[0] != ORIGINAL_NAME:
+        for run, record in sorted(records.items()):
+            if ORIGINAL_NAME in _entry_names(record):
+                problems.append(
+                    "{} ({}) names the original {!r}, not {!r} as the workflow passed it".format(
+                        service_of(record), run, ORIGINAL_NAME, names[0]
+                    )
+                )
+    projected = {run: _project(r, projection, names) for run, r in records.items()}
     actions = {run: action_from_paradata(r) for run, r in projected.items()}
     for run, action in sorted(actions.items()):
         for problem in action_problems(action):
@@ -1818,8 +1857,8 @@ def merge_job(
     writes: Dict[str, Dict[Tuple[str, str], bool]] = {}
     writer_of: Dict[Tuple[str, str], str] = {}
     for run, record in sorted(projected.items()):
-        reads[run] = {(n, s) for n, s, _ in _versions(record.get("inputs"))}
-        writes[run] = {(n, s): kept for n, s, kept in _versions(record.get("outputs")) if (n, s) not in reads[run]}
+        reads[run] = {(n, s) for n, s, _ in _versions(record.get("inputs"), names)}
+        writes[run] = {(n, s): kept for n, s, kept in _versions(record.get("outputs"), names) if (n, s) not in reads[run]}
         for version in writes[run]:
             if version in writer_of:
                 problems.append("{} {} is written twice ({} and {})".format(version[0], version[1][:16], writer_of[version], run))
@@ -2328,6 +2367,12 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
     job.add_argument("--expect", nargs="+", default=[], metavar="SERVICE", help="services that must have run")
     job.add_argument("--on-rerun", choices=RERUN_POLICIES, default=None, help="a re-run of a step on the same inputs")
     job.add_argument("--projection", choices=PROJECTIONS, default="distributions", help="what a distribution's paradata name")
+    job.add_argument(
+        "--original-name",
+        default=None,
+        metavar="NAME",
+        help="the original file's distribution name, as the workflow passed it (default: original)",
+    )
     job.add_argument("--views", default="job,paradata", help="with --merge: which views to write (job, paradata)")
     args = p.parse_args(argv)
 
@@ -2422,6 +2467,7 @@ def _job_cli(p: Any, args: Any) -> int:
                 expect=args.expect,
                 on_rerun=args.on_rerun,
                 projection=args.projection,
+                original_name=args.original_name,
             )
             return _problems(problems, "--job-verify")
         sources = [_load(path) for path in ([args.job] if args.job else []) + list(args.merge or [])]
@@ -2434,6 +2480,7 @@ def _job_cli(p: Any, args: Any) -> int:
             expect=args.expect,
             on_rerun=args.on_rerun,
             projection=args.projection,
+            original_name=args.original_name,
         )
         for path in write_job(result, args.out_dir, [v.strip() for v in args.views.split(",") if v.strip()]):
             print(path)

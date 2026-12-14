@@ -16,6 +16,8 @@ That holds only if, in every repository:
   the operationIds are the route names a generated client's methods are named after;
 * an operation that answers with the call's ``paradata`` takes and returns the document's job crate
   as ``paradata_job`` (atrium-project#84 Q23);
+* an operation that takes the original's distribution name takes it as ``original_name``, a string,
+  and declares its 422 (``invalid_original_name``; atrium-project#84, 13 December);
 * the reason-code registry and the record schema are published with it, and ``/info``
   ``openapi_sha256`` is the digest of the committed spec, so a deployed image can be checked;
 * real responses conform to the PUBLISHED schema, not only to the models it came from.
@@ -309,6 +311,32 @@ def test_every_operation_returning_paradata_takes_and_returns_the_job_crate(entr
         elif "409" not in operation.get("responses", {}):
             missing.append(f"{method.upper()} {path}: takes paradata_job and declares no 409 (a refused re-run)")
     assert not missing, "operations returning paradata without the job crate:\n  " + "\n  ".join(missing)
+
+
+@pytest.mark.parametrize("entry", SERVICES, ids=IDS)
+def test_the_original_name_is_one_string_field_with_its_422(entry):
+    """atrium-project#84, 13 December: the original file's distribution name is whatever the workflow
+    passes in. An operation that takes it calls it ``original_name`` (a string, optional) and declares
+    the 422 it answers for a name it refuses (``invalid_original_name``)."""
+    spec = _committed(entry)
+    wrong = []
+    for path, method, operation in _operations(spec):
+        if not isinstance(operation, dict) or operation.get("deprecated"):
+            continue
+        for body in operation.get("requestBody", {}).get("content", {}).values():
+            schema = _resolve(spec, body.get("schema"))
+            field = schema.get("properties", {}).get("original_name")
+            if field is None:
+                continue
+            types = {field.get("type")} | {part.get("type") for part in field.get("anyOf", [])}
+            if "string" not in types:
+                wrong.append(f"{method.upper()} {path}: original_name is not a string")
+            if "original_name" in schema.get("required", []):
+                wrong.append(f"{method.upper()} {path}: original_name is required")
+            if "422" not in operation.get("responses", {}):
+                wrong.append(f"{method.upper()} {path}: takes original_name and declares no 422")
+    assert "invalid_original_name" in spec.get("x-atrium-reason-codes", {}), "the reason code is not published"
+    assert not wrong, "\n  ".join(wrong)
 
 
 # ── real responses against the published schema ───────────────────────────────────────────

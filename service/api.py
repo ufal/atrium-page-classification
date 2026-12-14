@@ -48,7 +48,6 @@ except ImportError:
 # the fast lane; see service/document_json.py's docstring for why that matters here.
 try:
     from .document_json import (
-        ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
         PageLabelConflict,
         baseline_media_type,
@@ -63,7 +62,6 @@ try:
     )
 except ImportError:
     from document_json import (
-        ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
         PageLabelConflict,
         baseline_media_type,
@@ -82,6 +80,7 @@ except ImportError:
 try:
     from .atrium_service import (
         JOB_PART_DESCRIPTION,
+        ORIGINAL_NAME_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
@@ -99,6 +98,7 @@ try:
         job_with_action,
         operation_id,
         parse_job_part,
+        parse_original_name,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -107,6 +107,7 @@ try:
 except ImportError:
     from atrium_service import (
         JOB_PART_DESCRIPTION,
+        ORIGINAL_NAME_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
@@ -124,6 +125,7 @@ except ImportError:
         job_with_action,
         operation_id,
         parse_job_part,
+        parse_original_name,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -650,7 +652,8 @@ _DISTRIBUTION_DESC = (
     "`rendered-pdf`, an office document's rendered PDF from digital-convert, whose pages the docproc numbers, named "
     "`stored: false` (atrium-project#84 decision 5; a stand-in name). Empty (the default): `rendered-pdf` when "
     "the `document_json` record's `source.media_type` is an office document's (DOCX, DOC, ODT, RTF), else "
-    "`original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`)."
+    "`original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`). "
+    "The original is named by `original_name` (atrium-project#84, 13 December)."
 )
 _PER_MODEL_DESC = (
     "Also return each model revision's own `topn` categories (`per_model`): with `version=all`, the five ensemble "
@@ -838,8 +841,11 @@ async def predict_image(
     paradata_job: UploadFile = File(
         None, description=JOB_PART_DESCRIPTION, json_schema_extra={"contentMediaType": "application/json"}
     ),
+    original_name: Optional[str] = Form(None, description=ORIGINAL_NAME_DESCRIPTION),
 ):
-    """Classify a single uploaded image."""
+    """Classify a single uploaded image. The paradata name it by `original_name`, the workflow's name for
+    the original (`original` without one; atrium-project#84, 13 December)."""
+    source_name = parse_original_name(original_name)
     _refuse_if_draining()
     _refuse_if_warming()
     media_type = _media_type(file)
@@ -863,7 +869,7 @@ async def predict_image(
     baseline_bytes = await _read_record_part(document_json)
     job = await _read_job_part(paradata_job)
     run = _open_run("/predict_image", version=version, topn=topn)
-    run.add_input(ORIGINAL_DISTRIBUTION, content, media_type=file.content_type)
+    run.add_input(source_name, content, media_type=file.content_type)
 
     try:
         image = _open_image(content)  # reads the header only
@@ -937,8 +943,11 @@ async def predict_document(
     paradata_job: UploadFile = File(
         None, description=JOB_PART_DESCRIPTION, json_schema_extra={"contentMediaType": "application/json"}
     ),
+    original_name: Optional[str] = Form(None, description=ORIGINAL_NAME_DESCRIPTION),
 ):
-    """Extracts pages from a PDF and classifies each page (or the `pages` selection)."""
+    """Extracts pages from a PDF and classifies each page (or the `pages` selection). The original is
+    named by `original_name`, the workflow's name for it (atrium-project#84, 13 December)."""
+    source_name = parse_original_name(original_name)
     _refuse_if_draining()
     _refuse_if_warming()
     media_type = _media_type(file)
@@ -972,7 +981,7 @@ async def predict_document(
     baseline_bytes = await _read_record_part(document_json)
     job = await _read_job_part(paradata_job)
     try:
-        source = input_distribution(distribution, baseline_media_type(baseline_bytes))
+        source = input_distribution(distribution, baseline_media_type(baseline_bytes), source_name)
     except DistributionMismatch as exc:
         raise AtriumHTTPError(422, f"distribution: {exc}.", cause="distribution_mismatch") from exc
     except ValueError as exc:

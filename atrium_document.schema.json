@@ -90,7 +90,7 @@
       }
     },
     "page_categories": {
-      "description": "Owner: page-classification. Predicted category per page label, for the pages forced to the ATR and the pages with `figure` blocks (H3, atrium-project#84 decision 4); a page without a category was not selected. Values come from the `page-category` scheme in the hub-canonical atrium_vocab.py -- 11 concepts, `atrium_vocab.labels_for('page-category')` -- and each has a stable URI via `atrium_vocab.concept_uri('page-category', value)`. Deliberately NOT constrained by `enum`: page-classification derives its label list from the filesystem at runtime (utils.py collect_images), so an enum here would turn a naming slip into a hard pipeline failure instead of the advisory NOTE the registry raises. See docs/skos_strategy.md 4.",
+      "description": "Owner: page-classification. Predicted category per page (keyed as pages[].page, the physical page number as a string), for the pages forced to the ATR and the pages with `figure` blocks (H3, atrium-project#84 decision 4); a page without a category was not selected. Values come from the `page-category` scheme in the hub-canonical atrium_vocab.py -- 11 concepts, `atrium_vocab.labels_for('page-category')` -- and each has a stable URI via `atrium_vocab.concept_uri('page-category', value)`. Deliberately NOT constrained by `enum`: page-classification derives its label list from the filesystem at runtime (utils.py collect_images), so an enum here would turn a naming slip into a hard pipeline failure instead of the advisory NOTE the registry raises. See docs/skos_strategy.md 4.",
       "type": "object",
       "additionalProperties": {"type": "string"},
       "x-atrium-scheme": "page-category",
@@ -106,7 +106,7 @@
         "properties": {
           "page": {
             "type": "string",
-            "description": "The printed page label as a string, so 'iv' or 'A-1' survive; written by the record builder, and what lines[].page and entities[].page name. Consumers must NOT derive ordering from it — use page_index."
+            "description": "The physical page number as a string, equal to `page_index` (`\"1\"`, `\"2\"`, …): ARÚP keeps physical page numbers only for now, so a printed label (`i`, `ii`) is not carried (atrium-project#84, 13 December). Written by the record builder; what lines[].page, entities[].page, enrichment.items[].page and the page keys of page_categories and keywords.pages name (`validate_document()` checks both). A string so that a printed label can be added later without a type change; consumers order pages by page_index."
           },
           "page_index": {
             "type": "integer",
@@ -186,7 +186,7 @@
         "properties": {
           "page": {
             "type": "string",
-            "description": "Page LABEL, matching a pages[].page. A string for the same reason as there — 'iv' and 'A-1' must survive — so a writer must not pass an integer here: merge_block() keys rows on it, and a consumer sorting on int(page) needs pages[].page_index to order non-numeric labels."
+            "description": "The page, as pages[].page has it: the physical page number as a string (atrium-project#84, 13 December). A writer must not pass an integer here: merge_block() keys rows on it."
           },
           "line": {
             "type": "integer",
@@ -216,7 +216,7 @@
           "unit": {
             "type": "string",
             "enum": ["block"],
-            "description": "Written by the record builder only: `block` marks a row that holds a whole docproc block scored as one unit, because the block came without lines and with no line break in its text (D18 rule 5). The row keeps its categ and quality_score (rule 1) but stays out of the calibrated statistics: pages[].quality_score and quality_summary.lines.by_categ (counted as quality_summary.lines.block_units). Absent: a visual line. The name is proposed by this implementation (atrium-project#84)."
+            "description": "Written by the record builder only: `block` marks a row that holds a whole docproc block scored as one unit, because the block came without lines and with no line break in its text (D18 rule 5). The row keeps its categ and quality_score (rule 1) but stays out of the calibrated statistics: pages[].quality_score and quality_summary.lines.by_categ (counted as quality_summary.lines.block_units). Absent: a visual line. The name is ARÚP's, confirmed on atrium-project#84 (13 December)."
           },
           "categ": {
             "type": "string",
@@ -335,11 +335,14 @@
             "type": "object",
             "additionalProperties": true,
             "allOf": [{"$ref": "#/$defs/line_key"}],
+            "dependentRequired": {
+              "additional_categories": ["additional_category_ids"]
+            },
             "properties": {
               "locator": {"type": "string", "description": "Short verbatim snippet copied from the document."},
               "page": {
                 "type": ["string", "null"],
-                "description": "Page label: the record line's page, or, for a document-level item, the nearest PAGE_BREAK / '## Page N' marker. With `line`, the record's line key ($defs/line_key)."
+                "description": "The page, as pages[].page has it (the physical page number as a string): the record line's page, or, for a document-level item, the nearest PAGE_BREAK / '## Page N' marker, which must name a page of the record (`validate_document()`). With `line`, the record's line key ($defs/line_key)."
               },
               "extracted_keywords_cs": {
                 "type": "array",
@@ -351,7 +354,7 @@
               },
               "teater_category": {
                 "type": "string",
-                "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2)."
+                "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2). AMČR stores up to three terms a line, each with its concept IDs (atrium-project#84, 13 December): keyword-extract writes this term with `teater_category_ids` (a record of a release before 2.1.0-beta may lack them). Being first ranks it; it does not make the further terms wrong."
               },
               "teater_category_ids": {
                 "type": "array",
@@ -371,15 +374,15 @@
               },
               "additional_categories": {
                 "type": "array",
-                "maxItems": 4,
+                "maxItems": 2,
                 "uniqueItems": true,
-                "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Empty when no other term applies and on a meta-text line; never `teater_category` again. Written by keyword-extract (`TERMS_PER_LINE`, 3 by default, at most 5 terms in all; keyword-extract#2).",
+                "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Each is as valid as the first; the order only ranks them. Empty when no other term applies and on a meta-text line; never `teater_category` again. AMČR stores up to three terms a line, so at most two here, each with its IDs in `additional_category_ids` (atrium-project#84, 13 December). Written by keyword-extract (`TERMS_PER_LINE`, 1 to 3, 3 by default; keyword-extract#2).",
                 "items": {"type": "string", "minLength": 1}
               },
               "additional_category_ids": {
                 "type": "array",
-                "maxItems": 4,
-                "description": "The records behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`.",
+                "maxItems": 2,
+                "description": "The concept IDs behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`. Required with `additional_categories`, and as long as it (`validate_document()`).",
                 "items": {
                   "type": "array",
                   "items": {
@@ -551,7 +554,7 @@
         "line": {
           "required": ["page"],
           "properties": {
-            "page": {"type": "string", "description": "The page label, as lines[].page."}
+            "page": {"type": "string", "description": "The page, as lines[].page: the physical page number as a string."}
           }
         }
       }
