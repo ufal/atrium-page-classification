@@ -490,7 +490,7 @@
             ]
           },
           "pages": {
-            "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict and needs_atr live in docproc's routing (D27).",
+            "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict, its route and whether it was forced to the ATR live in docproc's routing (`text_layer_verdict`, `route`, `forced`; D27).",
             "type": "array",
             "items": {
               "type": "object",
@@ -550,11 +550,11 @@
                   "not": {}
                 },
                 "needs_ocr": {
-                  "description": "REMOVED in 2.0 — became `needs_atr` in docproc's routing (D27).",
+                  "description": "REMOVED in 2.0 — docproc's routing says it: route `atr`, `forced` (D27).",
                   "not": {}
                 },
                 "needs_ocr_reason": {
-                  "description": "REMOVED in 2.0 — its reason is docproc's, with needs_atr (D27).",
+                  "description": "REMOVED in 2.0 — its reason is docproc's routing `reason` or `forced_reason` (D27).",
                   "not": {}
                 },
                 "ocr": {
@@ -2364,7 +2364,7 @@
       ]
     },
     "ocr_text_layer": {
-      "description": "DEPRECATED since doc-schema-v2 (atrium-project#84, H12): no service sends it. It meant: the PDF's text layer is an earlier OCR run's invisible text over page images (HTTP 422). Such pages are now marked `needs_atr` in docproc's routing, and the document goes through the ATR.",
+      "description": "DEPRECATED since doc-schema-v2 (atrium-project#84, H12): no service sends it. It meant: the PDF's text layer is an earlier OCR run's invisible text over page images (HTTP 422). Such pages are now routed `atr` in docproc's routing, and the ATR reads them.",
       "statuses": [
         422
       ]
@@ -2397,6 +2397,6 @@
   },
   "x-atrium-record-schema": {
     "schema_version": "2.0",
-    "sha256": "48d1b4752187d398eb53b98b3f4b9ada244550294a4debaf4a96de26fa4ce155"
+    "sha256": "c16d2d771ccc053f7a8290349218792092c12664ad4caec0f3bb53e86b54d42f"
   }
 }

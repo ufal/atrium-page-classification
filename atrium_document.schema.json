@@ -97,7 +97,7 @@
       "examples": [{"1": "TEXT", "2": "DRAW"}]
     },
     "pages": {
-      "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict and needs_atr live in docproc's routing (D27).",
+      "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict, its route and whether it was forced to the ATR live in docproc's routing (`text_layer_verdict`, `route`, `forced`; D27).",
       "type": "array",
       "items": {
         "type": "object",
@@ -138,11 +138,11 @@
             "not": {}
           },
           "needs_ocr": {
-            "description": "REMOVED in 2.0 — became `needs_atr` in docproc's routing (D27).",
+            "description": "REMOVED in 2.0 — docproc's routing says it: route `atr`, `forced` (D27).",
             "not": {}
           },
           "needs_ocr_reason": {
-            "description": "REMOVED in 2.0 — its reason is docproc's, with needs_atr (D27).",
+            "description": "REMOVED in 2.0 — its reason is docproc's routing `reason` or `forced_reason` (D27).",
             "not": {}
           },
           "ocr": {"description": "REMOVED in 2.0 — the engine is the producer's paradata (D9).", "not": {}}
