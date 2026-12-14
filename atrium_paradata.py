@@ -108,6 +108,12 @@ RECORD_DISTRIBUTION = "atrium/document-json"
 #: decision 5). A stand-in name until AMČR settles whether, and under which name, it is stored.
 RENDERED_PDF_DISTRIBUTION = "rendered-pdf"
 
+#: The ATR's docproc of the pages the pipeline forced (docproc 1.1, the draft in
+#: ARUP-CAS/aiscr-docs-pipeline#21). Not stored: the pipeline assembles it with digital-convert's docproc
+#: into the stored `atr/docproc-json`, one result per page. Named with `stored: false`, so the ATR's run
+#: joins the stored docproc's paradata (aiscr-docs-pipeline#13). A stand-in name until AMČR settles it.
+ATR_DOCPROC_DISTRIBUTION = "docproc-atr"
+
 #: The original file's distribution name when the workflow passes none. AMČR's workflow passes the
 #: name it stores the original under, and every tool records the original by that name and never
 #: renames it (atrium-project#84, 13 December: `original_name` in a service, `--original-name` on a
@@ -123,6 +129,7 @@ OTHER_DISTRIBUTIONS: Tuple[str, ...] = (
     "metadata",
     "metadata-en",
     RENDERED_PDF_DISTRIBUTION,
+    ATR_DOCPROC_DISTRIBUTION,
 )
 
 #: The longest original's name taken.

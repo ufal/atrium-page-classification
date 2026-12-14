@@ -927,6 +927,29 @@ class TestMerge:
             with pytest.raises(ValueError):
                 rc.distribution_names(wrong)
 
+    def test_an_assembled_docproc_names_digital_convert_the_atr_and_the_assembling_step(self):
+        """docproc 1.1 (ARUP-CAS/aiscr-docs-pipeline#22, #13): digital-convert's docproc and the ATR's
+        docproc of the forced pages are not stored; the pipeline assembles them into the stored
+        `atr/docproc-json`, whose paradata keep both histories."""
+        runs = [
+            _run("digital-convert", 1, [_entry("original", "0")], [_entry("atr/docproc-json", "1", stored=False)], minute=1),
+            _run("atr", 2, [_entry("original", "0")], [_entry("docproc-atr", "a", stored=False)], minute=2),
+            _run("docproc-assemble", 3, [_entry("atr/docproc-json", "1", stored=False), _entry("docproc-atr", "a", stored=False)],
+                 [_entry("atr/docproc-json", "b")], minute=3),
+            _run("ocr-postprocess", 4, [_entry("atr/docproc-json", "b")], [_entry(_RECORD, "c", fields={"lines": ["text"]})], minute=4),
+        ]
+        # Steps no ÚFAL table knows record their repository themselves (the instrument needs a URL).
+        runs[1]["repository"] = "https://github.com/ARUP-CAS/aiscr-atr"
+        runs[2]["repository"] = "https://github.com/ufal/atrium-project"
+        result = self._merge(runs, stored={"atr/docproc-json": _sha("b"), _RECORD: _sha("c")})
+        assert sorted(result["paradata"]) == ["atr/docproc-json", _RECORD]
+        docproc = result["paradata"]["atr/docproc-json"]
+        assert _mentions(docproc) == [_uuid(n) for n in (1, 2, 3)]
+        graph = _by_id(docproc)
+        for name, char in (("atr/docproc-json", "1"), ("docproc-atr", "a")):
+            assert graph["#{}@{}".format(name, _sha(char)[:16])].get("stored") is False
+        assert _mentions(result["paradata"][_RECORD]) == [_uuid(4)]
+
     def test_the_two_lists_of_distribution_names_agree(self):
         import atrium_paradata as ap
 

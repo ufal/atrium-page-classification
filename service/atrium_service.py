@@ -198,7 +198,7 @@ def build_info(
 #: outage, which is worth retrying later, from a 502 with ``reason: null`` such as an empty run.
 #: A backing service's timeout is not this code: it is a 504 ``limit_exceeded`` naming the timeout.
 #: ``ocr_text_layer`` is DEPRECATED since doc-schema-v2 (atrium-project#84, H12): digital-convert no
-#: longer refuses a document, it marks those pages `needs_atr` in docproc's routing. The code stays
+#: longer refuses a document, it routes those pages `atr` in docproc's routing. The code stays
 #: registered, since a published code is never removed, and no service sends it.
 REASON_CODES: Dict[str, str] = {
     "limit_exceeded": (
@@ -229,7 +229,7 @@ REASON_CODES: Dict[str, str] = {
     "ocr_text_layer": (
         "DEPRECATED since doc-schema-v2 (atrium-project#84, H12): no service sends it. It meant: the "
         "PDF's text layer is an earlier OCR run's invisible text over page images (HTTP 422). Such "
-        "pages are now marked `needs_atr` in docproc's routing, and the document goes through the ATR."
+        "pages are now routed `atr` in docproc's routing, and the ATR reads them."
     ),
     "source_digest_mismatch": (
         "The record sent with the request names the original by its `source.sha512`, and the uploaded "

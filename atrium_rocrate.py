@@ -605,7 +605,7 @@ def file_entity(
 
     `name` is the AMČR distribution name (`atrium/document-json`, `atr/docproc-json`,
     `atr/teitok-xml`, `metadata`, `metadata-en`; `rendered-pdf`, an office document's rendered PDF,
-    is a stand-in, not stored), or, for a file a command line read or wrote that is no
+    and `docproc-atr`, the ATR's docproc of the forced pages, are stand-ins, not stored), or, for a file a command line read or wrote that is no
     distribution, its file name (atrium-project#84 decision 1). The file is named by its SHA-512 — computed from
     `data`, or given — never by a local path or a SHA-256 `ni:` URI. The `@id` joins name and
     digest, so the output of one step and the input of the next are one entity. A file that is not
@@ -1342,6 +1342,10 @@ def write_crate(crate: Dict[str, Any], out_dir: str) -> str:
 #: these only; a command line's files (a page image, a table, a CoNLL-U file) stay in the job crate.
 #: `original` is the default name of the original file: the workflow may pass another
 #: (`merge_job(original_name=…)`, atrium-project#84, 13 December), which then takes its place.
+#: `rendered-pdf` and `docproc-atr` are stand-ins, never stored: an office document's rendered PDF,
+#: and the ATR's docproc of the pages the pipeline forced, which the pipeline assembles with
+#: digital-convert's into the stored `atr/docproc-json` (docproc 1.1, ARUP-CAS/aiscr-docs-pipeline#22).
+#: Named, so that the ATR's run joins the stored docproc's paradata (aiscr-docs-pipeline#13).
 AMCR_DISTRIBUTIONS: Tuple[str, ...] = (
     "original",
     "atr/docproc-json",
@@ -1350,6 +1354,7 @@ AMCR_DISTRIBUTIONS: Tuple[str, ...] = (
     "metadata",
     "metadata-en",
     "rendered-pdf",
+    "docproc-atr",
 )
 
 #: The original file's distribution name when the workflow passes none.
