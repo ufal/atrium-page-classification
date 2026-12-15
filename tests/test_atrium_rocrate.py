@@ -145,6 +145,24 @@ class TestDocumentCrate:
         assert "softwareVersion" not in tool
         assert tool["url"] == "https://github.com/ufal/atrium-ocr-postprocess"
 
+    @pytest.mark.parametrize(
+        "version, expected",
+        [
+            ("v1.16.0-beta", "/releases/tag/v1.16.0-beta"),
+            ("git-fbba1c3b91bc", "/tree/fbba1c3b91bc"),
+            ("0.1.0.dev0+91214a1d1783", "/tree/91214a1d1783"),
+            ("0.2.dev5+g1a2b3c4.d20261215", "/tree/1a2b3c4"),
+            ("0.1.0.dev0", ""),
+            ("1.0+local", ""),
+        ],
+    )
+    def test_an_unreleased_build_is_identified_by_its_commit_never_by_a_release_it_does_not_have(self, version, expected):
+        """aiscr-docs-pipeline#13, the cluster run of 15 December: the ATR's dev build and the hub's assemble step were
+        named `.../releases/tag/v0.1.0.dev0+...` and `.../releases/tag/vgit-...`, pages that do not exist."""
+        tool = rc.create_action({"program": "nlp-enrich", "run_id": "r", "tool_version": version})["instrument"]
+        assert tool["@id"] == "https://github.com/ufal/atrium-nlp-enrich" + expected
+        assert tool["version"] == version.lstrip("v")
+
     def test_a_run_without_a_recorded_version_is_identified_by_its_repository(self):
         """RO-Crate 1.2 requires a `version`: without one the tool says so instead of guessing."""
         tool = rc.create_action({"program": "nlp-enrich", "run_id": "r"})["instrument"]
@@ -941,11 +959,17 @@ class TestMerge:
         # Steps no ÚFAL table knows record their repository themselves (the instrument needs a URL).
         runs[1]["repository"] = "https://github.com/ARUP-CAS/aiscr-atr"
         runs[2]["repository"] = "https://github.com/ufal/atrium-project"
+        # Their builds are unreleased: each names the commit that ran (#13), never a release page.
+        runs[1]["tool_version"] = "0.1.0.dev0+91214a1d1783"
+        runs[2]["tool_version"] = "git-fbba1c3b91bc"
         result = self._merge(runs, stored={"atr/docproc-json": _sha("b"), _RECORD: _sha("c")})
         assert sorted(result["paradata"]) == ["atr/docproc-json", _RECORD]
         docproc = result["paradata"]["atr/docproc-json"]
         assert _mentions(docproc) == [_uuid(n) for n in (1, 2, 3)]
         graph = _by_id(docproc)
+        assert "https://github.com/ARUP-CAS/aiscr-atr/tree/91214a1d1783" in graph
+        assert "https://github.com/ufal/atrium-project/tree/fbba1c3b91bc" in graph
+        assert not [i for i in graph if "/releases/tag/vgit-" in i or "/releases/tag/v0.1.0.dev0" in i]
         for name, char in (("atr/docproc-json", "1"), ("docproc-atr", "a")):
             assert graph["#{}@{}".format(name, _sha(char)[:16])].get("stored") is False
         assert _mentions(result["paradata"][_RECORD]) == [_uuid(4)]

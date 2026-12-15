@@ -500,12 +500,31 @@ def _repository(program: str, paradata: Mapping[str, Any]) -> str:
     return REPO_URLS.get(program) or REPO_URLS.get(base) or ""
 
 
+#: The commit a build's version names: `git-<hex>` (a step run from a checkout, as the hub's own steps record it)
+#: or a PEP 440 local part `+<hex>` / `+g<hex>` (as setuptools-scm and the ATR's dev builds write it).
+_COMMIT_IN_VERSION = re.compile(r"^git-([0-9a-f]{7,40})$|\+g?([0-9a-f]{7,40})(?:\.|$)", re.IGNORECASE)
+#: A development or local version: no release page carries it.
+_UNRELEASED_VERSION = re.compile(r"\.dev\d*|\+|^git-", re.IGNORECASE)
+
+
 def _tool_id(program: str, repository: str, version: str) -> str:
-    """A tool's stable, absolute id: its release page when the version is known, else its
-    repository. A program no table knows keeps a local id rather than an invented URL."""
-    if repository and version:
-        return "{}/releases/tag/v{}".format(repository, version)
-    return repository or "#tool-" + program
+    """A tool's stable, absolute id, never a page that does not exist (aiscr-docs-pipeline#13):
+
+    * a released version: its release page, `<repository>/releases/tag/v<version>`;
+    * an unreleased build whose version names its commit (`git-fbba1c3b91bc`, `0.1.0.dev0+91214a1d1783`):
+      the code that ran, `<repository>/tree/<commit>`;
+    * any other development version, or none: the repository.
+
+    A program no table knows keeps a local id rather than an invented URL."""
+    if not repository:
+        return "#tool-" + program
+    if version:
+        found = _COMMIT_IN_VERSION.search(version)
+        if found:
+            return "{}/tree/{}".format(repository, (found.group(1) or found.group(2)).lower())
+        if not _UNRELEASED_VERSION.search(version):
+            return "{}/releases/tag/v{}".format(repository, version)
+    return repository
 
 
 def _tool_entity(program: str, paradata: Mapping[str, Any]) -> Dict[str, Any]:
