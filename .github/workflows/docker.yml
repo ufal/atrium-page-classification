@@ -30,7 +30,7 @@ jobs:
       contents: read
       packages: write
       security-events: write
-    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@c72b1e4b437ef7531aa6b90232b3cab17b45b7ed  # v1
+    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1
     secrets:
       # Explicit instead of `secrets: inherit` — the reusable declares and
       # needs only this one (#18). inherit handed it every repo secret.
