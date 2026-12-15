@@ -996,6 +996,109 @@ class TestMerge:
         assert rc.write_job(result, str(tmp_path / "only"), views=["paradata"])[0].startswith(str(tmp_path / "only" / "paradata"))
 
 
+def _atr_crate(output, *, limits=None, source_sha="0"):
+    """The open ATR's `--paradata` crate (ARUP-CAS/aiscr-atr at 91214a1, `atr/paradata.py`) for `output`."""
+    summary = {"pages": 2, "routes": {"forced": 1, "digital": 1}, "forced_pages": {"2": "no_text_layer"}, "recognized_blocks": 3}
+    if limits:
+        summary["limits_applied"] = limits
+    import hashlib
+
+    return {
+        "@context": ["https://w3id.org/ro/crate/1.1/context", {"wfrun": "https://w3id.org/ro/terms/workflow-run#"}],
+        "@graph": [
+            {
+                "@id": "#atr-run",
+                "@type": "CreateAction",
+                "name": "ATR: document layout and text",
+                "agent": {"@id": "#atr-service", "@type": "SoftwareApplication", "name": "aiscr-atr", "softwareVersion": "0.1.0.dev0"},
+                "instrument": [
+                    {"@id": "#component-00-renderer", "@type": "SoftwareApplication", "name": "pypdfium2", "softwareVersion": "5.0.0", "additionalType": "renderer", "license": "Apache-2.0 OR BSD-3-Clause"},
+                    {"@id": "#component-01-recognizer", "@type": "SoftwareApplication", "name": "PaddlePaddle/PaddleOCR-VL-1.6", "softwareVersion": "132c45f", "additionalType": "recognizer", "license": "Apache-2.0"},
+                ],
+                "object": [{"@id": "#source", "@type": "File", "name": "report.pdf", "sha512": _sha(source_sha), "encodingFormat": "application/pdf"}],
+                "result": [{"@id": "#result", "@type": "File", "additionalType": "atr/docproc-json", "encodingFormat": "application/json", "contentSize": len(output), "sha512": hashlib.sha512(output).hexdigest()}],
+                "actionStatus": "CompletedActionStatus",
+                "startTime": "2026-12-15T11:42:07.123456+00:00",
+                "endTime": "2026-12-15T11:44:12.654321+00:00",
+                "wfrun:summary": summary,
+            }
+        ],
+    }
+
+
+class TestAtrRun:
+    """The open ATR's run joins the job crate (aiscr-docs-pipeline#13): its own crate becomes a paradata record."""
+
+    OUTPUT = b'{"version":"1.1","pageCount":2}'
+
+    def test_a_mixed_documents_atr_output_is_docproc_atr_not_stored(self):
+        import atrium_paradata as ap
+
+        record = ap.atr_run_record(_atr_crate(self.OUTPUT), self.OUTPUT, stored=False, original_name="soubor")
+        assert (record["program"], record["tool_version"], record["repository"]) == ("atr", "0.1.0.dev0", ap.ATR_REPOSITORY)
+        assert record["run_id"] == "261215-114207" and record["run_uuid"].startswith("urn:uuid:")
+        assert record["inputs"] == [{"name": "soubor", "sha512": _sha("0"), "media_type": "application/pdf", "stored": True}]
+        assert [(o["name"], o["stored"]) for o in record["outputs"]] == [(ap.ATR_DOCPROC_DISTRIBUTION, False)]
+        component = record["components"][1]
+        assert (component["name"], component["version"], component["license"]) == ("PaddlePaddle/PaddleOCR-VL-1.6", "132c45f", "Apache-2.0")
+        assert "license_basis" not in component, "each component's own terms, nothing calculated (D2)"
+        assert record["parameters"]["forced_pages"] == {"2": "no_text_layer"}
+        assert record["action_status"] == "completed" and record["limits"] == []
+        again = ap.atr_run_record(_atr_crate(self.OUTPUT), self.OUTPUT, stored=False, original_name="soubor")
+        assert again["run_uuid"] == record["run_uuid"], "the same run is one run"
+
+    def test_a_scanned_documents_atr_output_is_the_stored_docproc(self):
+        import atrium_paradata as ap
+
+        record = ap.atr_run_record(_atr_crate(self.OUTPUT), self.OUTPUT, stored=True)
+        assert [(o["name"], o["stored"]) for o in record["outputs"]] == [("atr/docproc-json", True)]
+        assert record["inputs"][0]["name"] == "original"
+
+    def test_a_lower_render_dpi_is_sampled_and_an_unknown_limit_is_refused(self):
+        import atrium_paradata as ap
+
+        crate = _atr_crate(self.OUTPUT, limits=[{"limit": "max_page_pixels", "value": 40000000, "pages": [3, 7]}])
+        (note,) = ap.atr_run_record(crate, self.OUTPUT, stored=True)["limits"]
+        assert (note["limit"], note["effect"], note["count"], note["detail"]) == ("max_page_pixels", "sampled", 2, "pages 3, 7")
+        with pytest.raises(ValueError, match="unknown"):
+            ap.atr_run_record(_atr_crate(self.OUTPUT, limits=[{"limit": "max_blocks"}]), self.OUTPUT, stored=True)
+
+    def test_other_bytes_or_an_unknown_or_other_original_are_refused(self):
+        import atrium_paradata as ap
+
+        with pytest.raises(ValueError, match="other bytes"):
+            ap.atr_run_record(_atr_crate(self.OUTPUT), self.OUTPUT + b" ", stored=True)
+        with pytest.raises(ValueError, match="another original"):
+            ap.atr_run_record(_atr_crate(self.OUTPUT), self.OUTPUT, stored=True, original_sha512=_sha("9"))
+        crate = _atr_crate(self.OUTPUT)
+        del crate["@graph"][0]["object"][0]["sha512"]  # the ATR's command line names none
+        with pytest.raises(ValueError, match="unknown"):
+            ap.atr_run_record(crate, self.OUTPUT, stored=True)
+        record = ap.atr_run_record(crate, self.OUTPUT, stored=True, original_sha512=_sha("0"))
+        assert record["inputs"][0]["sha512"] == _sha("0")
+
+    def test_the_cli_adds_it_and_the_merge_names_the_atr_with_its_components(self, tmp_path, capsys):
+        job, crate, out = tmp_path / "job.json", tmp_path / "atr.paradata.json", tmp_path / "atr.docproc.json"
+        crate.write_text(json.dumps(_atr_crate(self.OUTPUT)), encoding="utf-8")
+        out.write_bytes(self.OUTPUT)
+        assert rc._cli(["--job", str(job), "--job-init", "--doc-id", "C-1"]) == 0
+        with pytest.raises(SystemExit):
+            rc._cli(["--job", str(job), "--job-add-atr", str(crate)])  # its output is needed
+        assert rc._cli(["--job", str(job), "--job-add-atr", str(crate), "--atr-output", str(out), "--atr-stored"]) == 0
+        out.write_bytes(self.OUTPUT + b"\n")
+        capsys.readouterr()
+        assert rc._cli(["--job", str(job), "--job-add-atr", str(crate), "--atr-output", str(out)]) == 1
+        assert "other bytes" in capsys.readouterr().err
+        import hashlib
+
+        stored = {"atr/docproc-json": hashlib.sha512(self.OUTPUT).hexdigest()}
+        result = rc.merge_job([json.loads(job.read_text(encoding="utf-8"))], doc_id="C-1", stored=stored)
+        graph = _by_id(result["paradata"]["atr/docproc-json"])
+        assert graph["https://github.com/ARUP-CAS/aiscr-atr"]["version"] == "0.1.0.dev0", "a dev build: its repository"
+        (run,) = [e for e in graph.values() if e.get("@type") == "CreateAction"]
+        assert run["name"] == "aiscr-atr run 261215-114207", "named and dated, not unidentified"
+
+
 class TestJobCli:
     def _files(self, tmp_path, runs):
         paths = []

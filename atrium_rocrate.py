@@ -2374,6 +2374,24 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
         "--job-add", nargs="+", metavar="RUN", default=None, help="add runs (paradata records, returned actions) to --job"
     )
     job.add_argument(
+        "--job-add-atr",
+        metavar="CRATE",
+        default=None,
+        help="add the ATR's run (its --paradata crate) to --job, with --atr-output (aiscr-docs-pipeline#13)",
+    )
+    job.add_argument("--atr-output", metavar="FILE", default=None, help="with --job-add-atr: the exact bytes the ATR wrote")
+    job.add_argument(
+        "--original-sha512",
+        metavar="HEX",
+        default=None,
+        help="with --job-add-atr: the original's SHA-512, when the ATR's crate names none (its command line)",
+    )
+    job.add_argument(
+        "--atr-stored",
+        action="store_true",
+        help="with --job-add-atr: the ATR's docproc is the stored atr/docproc-json (a scanned document), not docproc-atr",
+    )
+    job.add_argument(
         "--job-check", action="store_true", help="the draft check of --job; with --before and --service, of one edit"
     )
     job.add_argument("--job-verify", action="store_true", help="the draft check of --job and every rule of the merge")
@@ -2403,7 +2421,14 @@ def _cli(argv: Optional[Sequence[str]] = None) -> int:
     if args.selftest:
         return _selftest()
 
-    if args.job_init or args.job_add is not None or args.job_check or args.job_verify or args.merge is not None:
+    if (
+        args.job_init
+        or args.job_add is not None
+        or args.job_add_atr
+        or args.job_check
+        or args.job_verify
+        or args.merge is not None
+    ):
         return _job_cli(p, args)
 
     if args.document:
@@ -2466,6 +2491,22 @@ def _job_cli(p: Any, args: Any) -> int:
             os.makedirs(os.path.dirname(os.path.abspath(args.job)), exist_ok=True)
             with open(args.job, "w", encoding="utf-8") as fh:
                 fh.write(to_json(job_crate(args.doc_id or "")))
+            print(args.job)
+            return 0
+        if args.job_add_atr:
+            if not args.atr_output:
+                p.error("--job-add-atr needs --atr-output, the docproc the ATR wrote")
+            import atrium_paradata  # noqa: PLC0415  (vendored beside this module)
+
+            with open(args.atr_output, "rb") as fh:
+                record = atrium_paradata.atr_run_record(
+                    _load(args.job_add_atr),
+                    fh.read(),
+                    stored=args.atr_stored,
+                    original_name=args.original_name,
+                    original_sha512=args.original_sha512,
+                )
+            add_to_job_file(args.job, [record], on_rerun=args.on_rerun, doc_id=args.doc_id or "")
             print(args.job)
             return 0
         if args.job_add is not None:

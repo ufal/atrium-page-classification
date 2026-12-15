@@ -1029,6 +1029,142 @@ def add_to_job(record: Optional[Dict[str, Any]], job_crate: Optional[str] = None
     return path
 
 
+#: The open ATR (ARUP-CAS/aiscr-atr), whose run `atr_run_record()` turns into a paradata record.
+ATR_REPOSITORY = "https://github.com/ARUP-CAS/aiscr-atr"
+#: The ATR's `limits_applied` keys whose effect is known: `max_page_pixels` renders a large page at a
+#: lower DPI and keeps it whole (`sampled`). A key not listed here may have cut content, so the conversion
+#: refuses it rather than record it as harmless (D13).
+ATR_LIMIT_EFFECTS = {"max_page_pixels": "sampled"}
+_ATR_STATUS = {"CompletedActionStatus": COMPLETED, "FailedActionStatus": FAILED}
+
+
+def _as_list(value: Any) -> List[Any]:
+    return list(value) if isinstance(value, list) else ([value] if value else [])
+
+
+def atr_run_record(
+    crate: Dict[str, Any],
+    output: bytes,
+    *,
+    stored: bool,
+    original_name: Any = None,
+    original_sha512: Optional[str] = None,
+) -> Dict[str, Any]:
+    """The ATR's run as a paradata 3.0 record, for the job crate (`add_to_job`; aiscr-docs-pipeline#13).
+
+    The open ATR (`python -m atr convert --paradata`, ARUP-CAS/aiscr-atr) describes its run as an RO-Crate
+    Process Run Crate of its own: one `CreateAction` with the service as `agent`, each component (renderer,
+    layout, recognisers) an `instrument` with its version and licence, the original as `object` with the
+    SHA-512 it measured, and its output as `result` with the SHA-512 of the exact bytes it wrote. The record:
+
+    * the tool: `program` `atr`, its repository, `tool_version` the agent's `softwareVersion`; each instrument
+      a component with its version and its own licence, never merged (D2);
+    * the run: `run_uuid` a UUID 5 of the output's SHA-512 and the start time, so the same run added twice is
+      one run; `run_id` the start time (`yymmdd-HHMMSS`); the crate's start and end;
+    * what it read: the original, by `original_name` (`original_distribution()`) and its SHA-512: the one the
+      ATR's crate names (its API takes it from the caller), else `original_sha512`; both, when given, must agree
+      (the ATR's command line names none);
+    * what it wrote: `output`, which must be the bytes the ATR hashed: `atr/docproc-json` when they are stored
+      (`stored`: a scanned document or an image), else `docproc-atr` with `stored: false` (the forced pages
+      of a mixed document, which the pipeline assembles into the stored docproc);
+    * `parameters.forced_pages`, and `limits` from `wfrun:summary.limits_applied` (`ATR_LIMIT_EFFECTS`).
+
+    Raises ValueError when the crate holds no run, when `output` is not what the ATR hashed, when the original's
+    SHA-512 is unknown or disagrees, or when the ATR applied a limit this module does not know."""
+    graph = crate.get("@graph") if isinstance(crate, dict) else None
+    action = next(
+        (e for e in graph or [] if isinstance(e, dict) and "CreateAction" in _as_list(e.get("@type"))),
+        None,
+    )
+    if action is None:
+        raise ValueError("the ATR's paradata hold no CreateAction")
+    data = output.encode("utf-8") if isinstance(output, str) else bytes(output)
+    digest = sha512_of(data)
+    results = [r for r in _as_list(action.get("result")) if isinstance(r, dict)]
+    if not results or str(results[0].get("sha512") or "").lower() != digest:
+        raise ValueError("the ATR's paradata name other bytes than its output: store exactly the bytes it hashed")
+    sources = [o for o in _as_list(action.get("object")) if isinstance(o, dict)]
+    source = sources[0] if sources else {}
+    measured = str(source.get("sha512") or "").lower()
+    given = str(original_sha512 or "").lower()
+    if measured and given and measured != given:
+        raise ValueError("the ATR read another original than the one given (their SHA-512 differ)")
+    if not (measured or given):
+        raise ValueError("the original's SHA-512 is unknown: the ATR's paradata name none, and none was given")
+    start, end = str(action.get("startTime") or ""), str(action.get("endTime") or "")
+    try:
+        started = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"the ATR's run has no valid startTime ({start!r})") from exc
+    summary = action.get("wfrun:summary") or {}
+    limits: List[Dict[str, Any]] = []
+    for applied in _as_list(summary.get("limits_applied")):
+        name = str((applied or {}).get("limit") or "")
+        if name not in ATR_LIMIT_EFFECTS:
+            raise ValueError(f"the ATR applied a limit whose effect is unknown here: {name!r}")
+        pages = _as_list(applied.get("pages"))
+        limits.append(
+            {
+                "limit": name,
+                "value": applied.get("value"),
+                "effect": ATR_LIMIT_EFFECTS[name],
+                "count": len(pages) or 1,
+                "detail": "pages " + ", ".join(str(p) for p in pages) if pages else "",
+            }
+        )
+    output_name = "atr/docproc-json" if stored else ATR_DOCPROC_DISTRIBUTION
+    status = _ATR_STATUS.get(str(action.get("actionStatus") or ""), FAILED)
+    record: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "program": "atr",
+        "tool_version": str(((action.get("agent") or {}).get("softwareVersion")) or ""),
+        "repository": ATR_REPOSITORY,
+        "runner_ref": "",
+        "docker_image": "",
+        "python_version": "",
+        "run_id": started.strftime("%y%m%d-%H%M%S"),
+        "run_uuid": uuid.uuid5(uuid.NAMESPACE_URL, f"{ATR_REPOSITORY}#run:{digest}:{start}").urn,
+        "run_agent": "",
+        "action_status": status,
+    }
+    if status == FAILED:
+        record["error"] = str(action.get("error") or action.get("actionStatus") or "the ATR's run did not complete")
+    record.update(
+        {
+            "start_time": start,
+            "end_time": end,
+            "config": {"script": "python -m atr convert"},
+            "parameters": {"forced_pages": dict(summary.get("forced_pages") or {})},
+            "inputs": [
+                _distribution(
+                    original_distribution(original_name),
+                    None,
+                    None,
+                    measured or given,
+                    source.get("encodingFormat"),
+                    True,
+                )
+            ],
+            "outputs": [_distribution(output_name, data, None, digest, "application/json", stored)],
+            "components": [
+                component_terms(str(i.get("name") or i.get("@id")), i.get("license"), i.get("softwareVersion"))
+                for i in _as_list(action.get("instrument"))
+                if isinstance(i, dict)
+            ],
+            "statistics": {
+                "input_files_total": 1,
+                "successfully_processed": 1 if status == COMPLETED else 0,
+                "skipped_files": 0,
+                "output_counts_by_type": {output_name: 1},
+                "performance_per_minute": {},
+            },
+            "skipped_files_detail": [],
+            "limits": limits,
+        }
+    )
+    return record
+
+
 def _notes_as_dicts(notes: Any) -> List[Dict[str, Any]]:
     if notes is None:
         return []
