@@ -5,18 +5,27 @@ ARÚP's rule (#84, comment 7): page-classification classifies the pages forced t
 page that shows a picture, a chart or a drawing, of a PDF or of an office document. What a page shows
 is layout, and docproc describes it with blocks (decision 6): a picture, chart or drawing is a
 `figure` block (the ATR may also type one `image` or `chart`). So the selection reads the docproc, not
-a separate list:
+a separate list.
 
-* **forced pages**, in either producer's shape: digital-convert's docproc marks them `needsAtr` on the
-  page and route `atr` in `metadata.routing.pages[]`; the ATR's echoes them as `forced: true` (ask 5,
-  D27). The ATR routes every page `atr`, so on its docproc only the echo counts;
-* **pages with a figure block** (`FIGURE_TYPES`).
+docproc 1.1 (the draft in ARUP-CAS/aiscr-docs-pipeline#21, pending #22) gives every page of the
+original one entry in `metadata.routing.pages[]`: `route` (`digital-convert`, `atr`, `empty`),
+`text_layer_verdict` and `forced`. Two docprocs are read here:
+
+* **digital-convert's own**, before the pipeline forces anything: every entry has `forced: false`, and
+  the pages it cannot read are routed `atr`. Those are the pages the route step forces, so
+  `select_pages(docproc, assembled=False)` takes the `atr` pages (`atr_pages()`);
+* **the assembled docproc** the pipeline stores: a page the caller forced has `forced: true` and is
+  routed `atr`. An `atr` page need not be forced (the ATR may also read a page it was not asked to), so
+  `select_pages(docproc, assembled=True)` takes the forced pages only (`forced_pages()`).
+
+Both add the **pages with a figure block** (`FIGURE_TYPES`). A figure's labels are `text` blocks with
+`readingOrderRole: figure-text`, not figure blocks, so they select nothing on their own.
 
 The caller selects (the pipeline's route step, the hub's E2E lanes) and passes the pages and the rule's
 key to page-classification, which records both in its paradata `parameters` with the rule's statement
 (`RULES`), so a page without a category reads as "not selected", not as a gap. In the pipeline
-page-classification runs beside the ATR, so the route step applies `select_pages()` to digital-convert's
-docproc.
+page-classification runs beside the ATR, so the route step applies `select_pages(..., assembled=False)`
+to digital-convert's docproc.
 """
 
 from __future__ import annotations
@@ -27,8 +36,8 @@ from typing import Any, Dict, Iterable, List
 #: schema also has `image` and `chart`.
 FIGURE_TYPES = frozenset({"figure", "image", "chart"})
 
-#: The ATR's producer id (`pipeline`), with or without a variant; digital-convert's docproc has none.
-ATR_PIPELINE = "pipeline-e2e"
+#: The route of a page the ATR reads (docproc 1.1).
+ROUTE_ATR = "atr"
 
 #: The selection rules a caller may name, with the statement page-classification records.
 FORCED_AND_FIGURES = "forced+figures"
@@ -59,19 +68,14 @@ def _number(value: Any) -> int:
     return int(value)
 
 
-def is_atr_docproc(docproc: Dict[str, Any]) -> bool:
-    """Whether the docproc is the ATR's (its `pipeline` id), not digital-convert's."""
-    return str(docproc.get("pipeline") or "").startswith(ATR_PIPELINE)
-
-
 def forced_pages(docproc: Dict[str, Any]) -> List[int]:
-    """The pages forced to the ATR, from either producer's docproc (see the module docstring)."""
-    routing = _routing(docproc)
-    if is_atr_docproc(docproc) or any("forced" in row for row in routing):
-        return sorted({_number(row["page"]) for row in routing if row.get("forced") is True})
-    pages = {_number(page["pageNumber"]) for page in _pages(docproc) if page.get("needsAtr") is True}
-    pages |= {_number(row["page"]) for row in routing if row.get("route") == "atr"}
-    return sorted(pages)
+    """The pages the caller forced to the ATR: routing entries with `forced: true`."""
+    return sorted({_number(row["page"]) for row in _routing(docproc) if row.get("forced") is True})
+
+
+def atr_pages(docproc: Dict[str, Any]) -> List[int]:
+    """The pages routed `atr`: on digital-convert's docproc, the pages it cannot read."""
+    return sorted({_number(row["page"]) for row in _routing(docproc) if row.get("route") == ROUTE_ATR})
 
 
 def figure_pages(docproc: Dict[str, Any]) -> List[int]:
@@ -85,18 +89,11 @@ def figure_pages(docproc: Dict[str, Any]) -> List[int]:
     )
 
 
-def select_pages(docproc: Dict[str, Any]) -> List[int]:
-    """The pages rule `forced+figures` selects: forced ∪ pages with figure blocks, sorted."""
-    return sorted(set(forced_pages(docproc)) | set(figure_pages(docproc)))
-
-
-def select_pages_of(docprocs: Iterable[Dict[str, Any]]) -> List[int]:
-    """`select_pages()` over several docprocs of one document (the stored one and digital-convert's),
-    united: two producers may find figures on different pages."""
-    pages: set = set()
-    for docproc in docprocs:
-        pages |= set(select_pages(docproc))
-    return sorted(pages)
+def select_pages(docproc: Dict[str, Any], *, assembled: bool) -> List[int]:
+    """The pages rule `forced+figures` selects, sorted: the forced pages (`forced_pages()` on an
+    assembled docproc, `atr_pages()` on digital-convert's own) and the pages with figure blocks."""
+    forced = forced_pages(docproc) if assembled else atr_pages(docproc)
+    return sorted(set(forced) | set(figure_pages(docproc)))
 
 
 def rule_statement(rule: str) -> str:
@@ -116,12 +113,12 @@ __all__ = [
     "EXPLICIT",
     "FIGURE_TYPES",
     "FORCED_AND_FIGURES",
+    "ROUTE_ATR",
     "RULES",
     "as_page_list",
+    "atr_pages",
     "figure_pages",
     "forced_pages",
-    "is_atr_docproc",
     "rule_statement",
     "select_pages",
-    "select_pages_of",
 ]

@@ -10,7 +10,7 @@ name: CodeQL
 
 on:
   pull_request:
-    branches: [test, vit, clip, master]
+    branches: [test, vit, clip, master, research]
   schedule:
     # Weekly, catching advisories published since the last push. Staggered
     # 15 min apart across the ecosystem rather than all firing at once.
@@ -33,4 +33,4 @@ jobs:
       security-events: write
       actions: read
       contents: read
-    uses: ufal/atrium-project/.github/workflows/codeql.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
+    uses: ufal/atrium-project/.github/workflows/codeql.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1

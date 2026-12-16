@@ -422,6 +422,36 @@ def test_the_pdf_is_named_by_the_distribution_it_is(manager, pdfium, seed_media_
 
 
 @pytest.mark.parametrize(
+    "seed_media_type, asked, named",
+    [
+        ("application/pdf", None, "soubor/pdf"),
+        ("application/pdf", "original", "soubor/pdf"),
+        (_DOCX, None, "rendered-pdf"),
+    ],
+)
+def test_the_original_keeps_the_name_the_workflow_passed(manager, pdfium, seed_media_type, asked, named):
+    """atrium-project#84, 13 December: the original file's distribution name is whatever the workflow
+    passes in (`original_name`); `distribution` still says which role the PDF has."""
+    files = {
+        "file": ("CTX01.pdf", b"%PDF-1.4", "application/pdf"),
+        "document_json": ("seed.document.json", _seed_of(seed_media_type), "application/json"),
+    }
+    data = {"original_name": "soubor/pdf", **({"distribution": asked} if asked else {})}
+    body = _conforms(200, client.post("/predict_document", data=data, files=files), "/predict_document")
+    assert body["paradata"]["object"][0]["name"] == named
+
+
+@pytest.mark.parametrize("path", ["/predict_document", "/predict_image"])
+def test_an_original_name_that_cannot_be_the_originals_is_a_422(manager, pdfium, path):
+    upload = (
+        ("CTX01.pdf", b"%PDF-1.4", "application/pdf") if path == "/predict_document" else ("p.png", b"x", "image/png")
+    )
+    response = client.post(path, data={"original_name": "atr/docproc-json"}, files={"file": upload})
+    assert response.status_code == 422, response.text
+    assert response.json()["reason"] == "invalid_original_name"
+
+
+@pytest.mark.parametrize(
     "seed_media_type, asked",
     [(_DOCX, "original"), ("application/pdf", "rendered-pdf")],
 )

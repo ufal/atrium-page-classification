@@ -51,7 +51,7 @@ published in the LINDAT record [1-6184](http://hdl.handle.net/20.500.12800/1-618
 | `20261022-*_5449_model_v?4_TOP-1_EVAL.csv`                                           | the 5,449-page set (below); kept for the by-group report, not as an accuracy                                                                                         |
 | `*_BEST_5_models_*.csv`, `*_v?4_TOP-3.csv`                                           | the `--best` ensemble and its five members on [small_data_samples](../small_data_samples), a demonstration of the output format: those pages are not evaluation data |
 | `*_model_v44_TOP-3.csv`                                                              | one model (`v4.4`) on the same pages, the same demonstration                                                                                                         |
-| `paradata/`                                                                          | the paradata 3.0 logs of those two demonstration runs, made with v2.0.0-beta; the logs of the 2026-10-22 runs are in git history up to `v1.14.2-beta`                |
+| `paradata/`                                                                          | the paradata 3.0 logs of the demonstration runs, each naming the version that made it; the logs of the 2026-10-22 runs are in git history up to `v1.14.2-beta`       |
 
 The 229 pages of `small_data_samples` were scored too (70–79 % top-1), and those tables were removed. The pages come
 from theses, slides, our own papers and web pages: they are outside the training data, and their folders were never
@@ -133,9 +133,19 @@ Still here from before 2026-10-22:
 - [ARUB_averaged_SHORT.csv](ARUB_averaged_SHORT.csv) and [ARUP_averaged_SHORT.csv](ARUP_averaged_SHORT.csv), `vX.3`
   ensemble predictions on two unannotated collections (no accuracy).
 
+## Real record ids: predictions and test results, not AMČR data
+
+The `FILE` column of the evaluation tables (`*_EVAL*.csv`, `*_RAW.csv`, `*_TOP-1.csv` of 2025-07) names real AMČR
+records (`CTX…`) and their pages. What these tables say about them is **model output**: the `CLASS-*`, `SCORE-*` and
+`CATEGORY` columns are predictions of the model the file name gives, and an `_EVAL` table is a test result, the
+predictions beside the annotation they were scored against (`TRUE`). None of it is verified AMČR data: do not reuse a
+predicted category as a record's label, or a table as a description of a record (ARÚP on atrium-project#84,
+13 December). The demonstration tables of `small_data_samples` name no AMČR record.
+
 ## License of these files
 
-Tables with a `TRUE` column carry the dataset's annotation, which is under CC BY-NC 4.0 like the
-[LINDAT record](http://hdl.handle.net/20.500.12800/1-6184); the code that made them is MIT. The paradata of a
-`--train` or `--eval` run list the dataset (`lindat_dataset`) among their components, with its terms; no licence is
-computed from them.
+The demonstration tables carry predictions only, no annotation; the sample pages they describe are CC BY-NC 4.0
+([small_data_samples/LICENSE](../small_data_samples/LICENSE)). Tables with a `TRUE` column carry the dataset's
+annotation, which is under CC BY-NC 4.0 like the [LINDAT record](http://hdl.handle.net/20.500.12800/1-6184). The code
+that made them is MIT. The paradata list the components each run used, with their terms, and those of a `--train` or
+`--eval` run list the dataset (`lindat_dataset`) among them; no licence is computed from them.

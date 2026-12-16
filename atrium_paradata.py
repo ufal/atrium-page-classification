@@ -43,7 +43,7 @@ import os
 import sys
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from para_licenses import component_terms
@@ -108,10 +108,65 @@ RECORD_DISTRIBUTION = "atrium/document-json"
 #: decision 5). A stand-in name until AMČR settles whether, and under which name, it is stored.
 RENDERED_PDF_DISTRIBUTION = "rendered-pdf"
 
+#: The ATR's docproc of the pages the pipeline forced (docproc 1.1, the draft in
+#: ARUP-CAS/aiscr-docs-pipeline#21). Not stored: the pipeline assembles it with digital-convert's docproc
+#: into the stored `atr/docproc-json`, one result per page. Named with `stored: false`, so the ATR's run
+#: joins the stored docproc's paradata (aiscr-docs-pipeline#13). A stand-in name until AMČR settles it.
+ATR_DOCPROC_DISTRIBUTION = "docproc-atr"
+
+#: The original file's distribution name when the workflow passes none. AMČR's workflow passes the
+#: name it stores the original under, and every tool records the original by that name and never
+#: renames it (atrium-project#84, 13 December: `original_name` in a service, `--original-name` on a
+#: command line, `original_distribution()`).
+ORIGINAL_DISTRIBUTION = "original"
+
+#: The distributions an original cannot be named as: the other AMČR distributions
+#: (`atrium_rocrate.AMCR_DISTRIBUTIONS` without `original`; the shared tests hold the two equal).
+OTHER_DISTRIBUTIONS: Tuple[str, ...] = (
+    "atr/docproc-json",
+    RECORD_DISTRIBUTION,
+    "atr/teitok-xml",
+    "metadata",
+    "metadata-en",
+    RENDERED_PDF_DISTRIBUTION,
+    ATR_DOCPROC_DISTRIBUTION,
+)
+
+#: The longest original's name taken.
+ORIGINAL_NAME_MAX = 128
+
+
+def original_distribution(value: Any = None) -> str:
+    """The original file's distribution name: `value` as the workflow passed it, or
+    ``ORIGINAL_DISTRIBUTION`` when it passed none (``None`` or an empty string).
+
+    Raises ValueError for a name that holds whitespace, a control character or ``://``, is longer
+    than ``ORIGINAL_NAME_MAX``, or is another AMČR distribution's (``OTHER_DISTRIBUTIONS``): such
+    a name would put the original under a wrong or ambiguous identity in the paradata.
+    """
+    if value is None or value == "":
+        return ORIGINAL_DISTRIBUTION
+    if not isinstance(value, str):
+        raise ValueError(f"the original's distribution name must be a string, not {type(value).__name__}")
+    if len(value) > ORIGINAL_NAME_MAX:
+        raise ValueError(f"the original's distribution name is longer than {ORIGINAL_NAME_MAX} characters")
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "://" in value:
+        raise ValueError(f"{value!r} is not a distribution name: no whitespace, control characters or '://'")
+    if value in OTHER_DISTRIBUTIONS:
+        raise ValueError(f"{value!r} is another AMČR distribution's name, not the original's")
+    return value
+
 _ENV_RUNNER_IMAGE = "ATRIUM_RUNNER_IMAGE"
 _ENV_RUNNER_REPO = "ATRIUM_RUNNER_REPO"
 _ENV_RUNNER_REF = "ATRIUM_RUNNER_REF"
 _ENV_RUN_AGENT = "ATRIUM_RUN_AGENT"
+
+#: The job crate a run adds itself to (atrium-project#84 Q23): when set, ``finalize()`` and
+#: ``merge_run_paradata()`` add the run's record to the service's own block of that file, under an
+#: exclusive lock (``atrium_rocrate.add_to_job_file``); ``..._ON_RERUN`` is the re-run policy there
+#: (``replace``, ``keep`` or ``fail``). A run that cannot join fails: nothing is half-recorded.
+_ENV_PARADATA_JOB = "ATRIUM_PARADATA_JOB"
+_ENV_PARADATA_JOB_ON_RERUN = "ATRIUM_PARADATA_JOB_ON_RERUN"
 
 
 def _new_run_uuid() -> str:
@@ -250,9 +305,14 @@ class ParadataLogger:
         version: Optional[str] = None,
         docker_image: Optional[str] = None,
         config_dir: str = ".",
+        job_crate: Optional[str] = None,
     ) -> None:
         self.program = program
         self.paradata_dir = paradata_dir
+        #: The job crate ``finalize()`` adds this run to. ``ATRIUM_PARADATA_JOB`` when not given, but only
+        #: for a run that writes its paradata file: a service call (``paradata_dir=None``) is stateless
+        #: and joins only the job crate it is given, so one variable cannot gather every request.
+        self.job_crate = job_crate
         self._start_dt = datetime.now(tz=timezone.utc)
         self._run_id = self._start_dt.strftime("%y%m%d-%H%M%S")
         self._run_uuid = _new_run_uuid()
@@ -560,12 +620,14 @@ class ParadataLogger:
 
         self._record = payload
         self._finalised = True
-        if not self.paradata_dir:
-            return ""
-        out_path = self.paradata_ref
-        with open(out_path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        print(f"[paradata] Log written → {out_path}", flush=True)
+        out_path = ""
+        if self.paradata_dir:
+            out_path = self.paradata_ref
+            with open(out_path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            print(f"[paradata] Log written → {out_path}", flush=True)
+        if self.paradata_dir or self.job_crate:
+            add_to_job(payload, self.job_crate)
         return out_path
 
     def __enter__(self) -> "ParadataLogger":
@@ -602,6 +664,7 @@ class ParadataLogger:
             "run_id": self._run_id,
             "run_uuid": self._run_uuid,
             "para_cfg": self._para_cfg,
+            "job_crate": self.job_crate,
         }
 
     @classmethod
@@ -637,6 +700,7 @@ class ParadataLogger:
         inst._record = None
         inst._start_dt = datetime.fromisoformat(d["start_iso"])
         inst._para_cfg = d.get("para_cfg", {"components": []})
+        inst.job_crate = d.get("job_crate")
         inst.docker_image = d.get("docker_image", "")
         inst._input_total = 0
         inst._finalised = False
@@ -765,7 +829,14 @@ def merge_run_paradata(
     pipeline: Optional[str] = None,
     method: Optional[str] = None,
     skipped_stages: Optional[List[str]] = None,
+    job_crate: Optional[str] = None,
 ) -> str:
+    """Merge one pipeline run's stage records into its pipeline-run record and write it to `out_path`.
+
+    The record names the run's own `inputs` and `outputs` (`pipeline_io()`), so it is one action
+    like any other: what the run read from outside, and what it left. With a job crate
+    (`job_crate`, else ``ATRIUM_PARADATA_JOB``) the record takes its stages' place in the block.
+    """
     stages: List[Dict[str, Any]] = []
     components: List[Dict[str, str]] = []
     formats: Dict[str, int] = {}
@@ -844,6 +915,7 @@ def merge_run_paradata(
             }
         )
 
+    pipeline_inputs, pipeline_outputs = pipeline_io(stages)
     payload = {
         "schema_version": SCHEMA_VERSION,
         "record_type": "pipeline-run-merged",
@@ -861,6 +933,8 @@ def merge_run_paradata(
         "action_status": status,
         "stage_count": len(stages),
         "pipeline_stages": stages,
+        "inputs": pipeline_inputs,
+        "outputs": pipeline_outputs,
         "intermediate_formats": formats,
         "components": components,
         "start_time": earliest or "",
@@ -882,7 +956,213 @@ def merge_run_paradata(
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=2)
     print(f"[paradata] Merged pipeline-run log → {out_path}", flush=True)
+    add_to_job(payload, job_crate)
     return out_path
+
+
+def pipeline_io(stages: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """A pipeline run's own inputs and outputs, from its stages' (atrium-project#84 Q23).
+
+    An input is what a stage read that no earlier stage wrote. An output is the last version a
+    stage wrote under a name, unless a later stage read it (then it was an intermediate). Each entry
+    once, in stage order; an output's `record_fields` join every stage's writes under its name, since
+    the run as a whole wrote all of them.
+    """
+    ordered = sorted((s for s in stages if isinstance(s, dict)), key=lambda s: int(s.get("order") or 0))
+
+    def key(entry: Dict[str, Any]) -> Tuple[str, str]:
+        return (str(entry.get("name") or ""), str(entry.get("sha512") or ""))
+
+    inputs: List[Dict[str, Any]] = []
+    written: set = set()
+    for stage in ordered:
+        for entry in stage.get("inputs") or []:
+            if isinstance(entry, dict) and key(entry) not in written and key(entry) not in {key(e) for e in inputs}:
+                inputs.append(dict(entry))
+        written.update(key(e) for e in stage.get("outputs") or [] if isinstance(e, dict))
+
+    last: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+    fields: Dict[str, Dict[str, List[str]]] = {}
+    for index, stage in enumerate(ordered):
+        for entry in stage.get("outputs") or []:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "")
+            last.pop(name, None)
+            last[name] = (index, entry)
+            for block, names in (entry.get("record_fields") or {}).items():
+                merged = fields.setdefault(name, {}).setdefault(str(block), [])
+                merged.extend(str(f) for f in names if str(f) not in merged)
+    outputs: List[Dict[str, Any]] = []
+    for name, (index, entry) in last.items():
+        if any(key(entry) in {key(e) for e in later.get("inputs") or [] if isinstance(e, dict)} for later in ordered[index + 1 :]):
+            continue
+        out = dict(entry)
+        if name in fields:
+            out["record_fields"] = fields[name]
+        outputs.append(out)
+    outputs.sort(key=lambda e: next(i for i, s in enumerate(ordered) if any(key(o) == key(e) for o in s.get("outputs") or [])))
+    return inputs, outputs
+
+
+def add_to_job(record: Optional[Dict[str, Any]], job_crate: Optional[str] = None) -> Optional[str]:
+    """Add a finished run's record to the job crate `job_crate` (else ``ATRIUM_PARADATA_JOB``), in its
+    own service's block (atrium-project#84 Q23); the file's path, or None when no job crate is named.
+
+    Under an exclusive lock with an atomic write (``atrium_rocrate.add_to_job_file``). A run that
+    cannot join (another run with the same id, a re-run under the ``fail`` policy, a file that is not
+    a job crate) raises ``RuntimeError``: the step fails rather than leave the job crate behind it.
+    """
+    path = (job_crate or os.environ.get(_ENV_PARADATA_JOB, "")).strip()
+    if not path or record is None:
+        return None
+    try:
+        import atrium_rocrate  # lazily: it is vendored beside this module, and imports it softly
+    except ImportError as exc:  # pragma: no cover - a bundle without atrium_rocrate.py
+        raise RuntimeError(f"{_ENV_PARADATA_JOB} is set, but atrium_rocrate.py is not beside atrium_paradata.py") from exc
+    policy = os.environ.get(_ENV_PARADATA_JOB_ON_RERUN, "").strip() or None
+    try:
+        atrium_rocrate.add_to_job_file(path, [record], on_rerun=policy)
+    except (atrium_rocrate.JobConflict, ValueError, OSError) as exc:
+        raise RuntimeError(f"[paradata] the run cannot join the job crate {os.path.basename(path)}: {exc}") from exc
+    print(f"[paradata] Run added to the job crate → {path}", flush=True)
+    return path
+
+
+#: The open ATR (ARUP-CAS/aiscr-atr), whose run `atr_run_record()` turns into a paradata record.
+ATR_REPOSITORY = "https://github.com/ARUP-CAS/aiscr-atr"
+#: The ATR's `limits_applied` keys whose effect is known: `max_page_pixels` renders a large page at a
+#: lower DPI and keeps it whole (`sampled`). A key not listed here may have cut content, so the conversion
+#: refuses it rather than record it as harmless (D13).
+ATR_LIMIT_EFFECTS = {"max_page_pixels": "sampled"}
+_ATR_STATUS = {"CompletedActionStatus": COMPLETED, "FailedActionStatus": FAILED}
+
+
+def _as_list(value: Any) -> List[Any]:
+    return list(value) if isinstance(value, list) else ([value] if value else [])
+
+
+def atr_run_record(
+    crate: Dict[str, Any],
+    output: bytes,
+    *,
+    stored: bool,
+    original_name: Any = None,
+    original_sha512: Optional[str] = None,
+) -> Dict[str, Any]:
+    """The ATR's run as a paradata 3.0 record, for the job crate (`add_to_job`; aiscr-docs-pipeline#13).
+
+    The open ATR (`python -m atr convert --paradata`, ARUP-CAS/aiscr-atr) describes its run as an RO-Crate
+    Process Run Crate of its own: one `CreateAction` with the service as `agent`, each component (renderer,
+    layout, recognisers) an `instrument` with its version and licence, the original as `object` with the
+    SHA-512 it measured, and its output as `result` with the SHA-512 of the exact bytes it wrote. The record:
+
+    * the tool: `program` `atr`, its repository, `tool_version` the agent's `softwareVersion`; each instrument
+      a component with its version and its own licence, never merged (D2);
+    * the run: `run_uuid` a UUID 5 of the output's SHA-512 and the start time, so the same run added twice is
+      one run; `run_id` the start time (`yymmdd-HHMMSS`); the crate's start and end;
+    * what it read: the original, by `original_name` (`original_distribution()`) and its SHA-512: the one the
+      ATR's crate names (its API takes it from the caller), else `original_sha512`; both, when given, must agree
+      (the ATR's command line names none);
+    * what it wrote: `output`, which must be the bytes the ATR hashed: `atr/docproc-json` when they are stored
+      (`stored`: a scanned document or an image), else `docproc-atr` with `stored: false` (the forced pages
+      of a mixed document, which the pipeline assembles into the stored docproc);
+    * `parameters.forced_pages`, and `limits` from `wfrun:summary.limits_applied` (`ATR_LIMIT_EFFECTS`).
+
+    Raises ValueError when the crate holds no run, when `output` is not what the ATR hashed, when the original's
+    SHA-512 is unknown or disagrees, or when the ATR applied a limit this module does not know."""
+    graph = crate.get("@graph") if isinstance(crate, dict) else None
+    action = next(
+        (e for e in graph or [] if isinstance(e, dict) and "CreateAction" in _as_list(e.get("@type"))),
+        None,
+    )
+    if action is None:
+        raise ValueError("the ATR's paradata hold no CreateAction")
+    data = output.encode("utf-8") if isinstance(output, str) else bytes(output)
+    digest = sha512_of(data)
+    results = [r for r in _as_list(action.get("result")) if isinstance(r, dict)]
+    if not results or str(results[0].get("sha512") or "").lower() != digest:
+        raise ValueError("the ATR's paradata name other bytes than its output: store exactly the bytes it hashed")
+    sources = [o for o in _as_list(action.get("object")) if isinstance(o, dict)]
+    source = sources[0] if sources else {}
+    measured = str(source.get("sha512") or "").lower()
+    given = str(original_sha512 or "").lower()
+    if measured and given and measured != given:
+        raise ValueError("the ATR read another original than the one given (their SHA-512 differ)")
+    if not (measured or given):
+        raise ValueError("the original's SHA-512 is unknown: the ATR's paradata name none, and none was given")
+    start, end = str(action.get("startTime") or ""), str(action.get("endTime") or "")
+    try:
+        started = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"the ATR's run has no valid startTime ({start!r})") from exc
+    summary = action.get("wfrun:summary") or {}
+    limits: List[Dict[str, Any]] = []
+    for applied in _as_list(summary.get("limits_applied")):
+        name = str((applied or {}).get("limit") or "")
+        if name not in ATR_LIMIT_EFFECTS:
+            raise ValueError(f"the ATR applied a limit whose effect is unknown here: {name!r}")
+        pages = _as_list(applied.get("pages"))
+        limits.append(
+            {
+                "limit": name,
+                "value": applied.get("value"),
+                "effect": ATR_LIMIT_EFFECTS[name],
+                "count": len(pages) or 1,
+                "detail": "pages " + ", ".join(str(p) for p in pages) if pages else "",
+            }
+        )
+    output_name = "atr/docproc-json" if stored else ATR_DOCPROC_DISTRIBUTION
+    status = _ATR_STATUS.get(str(action.get("actionStatus") or ""), FAILED)
+    record: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "program": "atr",
+        "tool_version": str(((action.get("agent") or {}).get("softwareVersion")) or ""),
+        "repository": ATR_REPOSITORY,
+        "runner_ref": "",
+        "docker_image": "",
+        "python_version": "",
+        "run_id": started.strftime("%y%m%d-%H%M%S"),
+        "run_uuid": uuid.uuid5(uuid.NAMESPACE_URL, f"{ATR_REPOSITORY}#run:{digest}:{start}").urn,
+        "run_agent": "",
+        "action_status": status,
+    }
+    if status == FAILED:
+        record["error"] = str(action.get("error") or action.get("actionStatus") or "the ATR's run did not complete")
+    record.update(
+        {
+            "start_time": start,
+            "end_time": end,
+            "config": {"script": "python -m atr convert"},
+            "parameters": {"forced_pages": dict(summary.get("forced_pages") or {})},
+            "inputs": [
+                _distribution(
+                    original_distribution(original_name),
+                    None,
+                    None,
+                    measured or given,
+                    source.get("encodingFormat"),
+                    True,
+                )
+            ],
+            "outputs": [_distribution(output_name, data, None, digest, "application/json", stored)],
+            "components": [
+                component_terms(str(i.get("name") or i.get("@id")), i.get("license"), i.get("softwareVersion"))
+                for i in _as_list(action.get("instrument"))
+                if isinstance(i, dict)
+            ],
+            "statistics": {
+                "input_files_total": 1,
+                "successfully_processed": 1 if status == COMPLETED else 0,
+                "skipped_files": 0,
+                "output_counts_by_type": {output_name: 1},
+                "performance_per_minute": {},
+            },
+            "skipped_files_detail": [],
+            "limits": limits,
+        }
+    )
+    return record
 
 
 def _notes_as_dicts(notes: Any) -> List[Dict[str, Any]]:

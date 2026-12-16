@@ -25,6 +25,7 @@ import types
 
 import pytest
 
+import atrium_rocrate as rc
 from atrium_document import canonical_doc_id, load_document, validate_document
 from service.document_json import build_document_record, doc_id_for_document, doc_id_for_image
 
@@ -779,8 +780,9 @@ class TestLimits:
 
 # ── the `pages` selection and the record's own page labels ──────────────────────────────────
 # The pipeline sends the `needs_atr` pages of a document (H3) with the record the record builder
-# made. That record names its pages by their printed labels (`i`, `ii`, `1`, …) with the physical
-# page in `pages[].page_index`, the key of every page row (record schema 2.0, H2).
+# made. That record names its pages by their physical numbers, `pages[].page` equal to
+# `pages[].page_index`, the key of every page row (record schema 2.0, H2; ARÚP keeps no printed labels
+# for now, atrium-project#84, 13 December).
 
 from service.document_json import (  # noqa: E402
     PageLabelConflict,
@@ -792,7 +794,8 @@ from service.document_json import (  # noqa: E402
 
 
 def _born_digital_baseline(doc_id="C-202000543A-DT-27"):
-    """A born-digital record as the record builder writes it: labelled pages with `page_index`.
+    """A born-digital record as the record builder writes it: pages keyed by their physical number,
+    `page` equal to `page_index` (ARÚP keeps no printed labels for now, atrium-project#84, 13 December).
 
     Built through `DocumentRecord` as the record builder (`ocr-postprocess`), so it is the shape
     (and the validity) of a real one rather than a hand-written approximation.
@@ -805,15 +808,15 @@ def _born_digital_baseline(doc_id="C-202000543A-DT-27"):
     record.merge_block(
         "pages",
         [
-            {"page": "i", "page_index": 1, "canvas": canvas, "content_status": "text"},
-            {"page": "ii", "page_index": 2, "canvas": canvas, "content_status": "empty"},
-            {"page": "1", "page_index": 3, "canvas": canvas, "content_status": "empty"},
+            {"page": "1", "page_index": 1, "canvas": canvas, "content_status": "text"},
+            {"page": "2", "page_index": 2, "canvas": canvas, "content_status": "empty"},
+            {"page": "3", "page_index": 3, "canvas": canvas, "content_status": "empty"},
         ],
         key_fields=["page_index"],
     )
     record.merge_block(
         "lines",
-        [{"page": "i", "line": 1, "text": "Zpráva o výzkumu", "text_source": "text-layer"}],
+        [{"page": "1", "line": 1, "text": "Zpráva o výzkumu", "text_source": "text-layer"}],
         key_fields=["page", "line"],
     )
     data = record.to_dict()
@@ -854,7 +857,7 @@ class TestPageSelection:
 class TestRecordPageKeys:
     def test_a_born_digital_baseline_names_its_pages_by_page_index(self):
         labels = baseline_page_labels(json.dumps(_born_digital_baseline()).encode())
-        assert labels == {1: "i", 2: "ii", 3: "1"}
+        assert labels == {1: "1", 2: "2", 3: "3"}
 
     def test_a_baseline_without_page_index_maps_nothing(self):
         """Read leniently, before any migration: rows without `page_index` give no labels."""
@@ -915,10 +918,10 @@ class TestPredictDocumentPagesAndLabels:
         response = self._post(client, baseline=baseline)
         assert response.status_code == 200, response.text
         body = response.json()
-        assert [(p["page_index"], p["page"]) for p in body["pages"]] == [(1, "i"), (2, "ii"), (3, "1")]
+        assert [(p["page_index"], p["page"]) for p in body["pages"]] == [(1, "1"), (2, "2"), (3, "3")]
         record = body["document_json"]
-        assert record["page_categories"] == {"i": "TEXT", "ii": "TEXT", "1": "TEXT"}
-        assert [p["page"] for p in record["pages"]] == ["i", "ii", "1"], "no page row invented"
+        assert record["page_categories"] == {"1": "TEXT", "2": "TEXT", "3": "TEXT"}
+        assert [p["page"] for p in record["pages"]] == ["1", "2", "3"], "no page row invented"
         for before, after in zip(baseline["pages"], record["pages"]):
             assert {k: after[k] for k in before} == before, "the converter's fields are untouched"
             assert after["category"] == "TEXT"
@@ -929,9 +932,9 @@ class TestPredictDocumentPagesAndLabels:
         response = self._post(client, {"pages": "3"}, baseline=_born_digital_baseline())
         assert response.status_code == 200, response.text
         body = response.json()
-        assert body["pages"] == [{"page_index": 3, "page": "1", "predictions": PREDS, "models_used": ["v4.3"]}]
+        assert body["pages"] == [{"page_index": 3, "page": "3", "predictions": PREDS, "models_used": ["v4.3"]}]
         record = body["document_json"]
-        assert record["page_categories"] == {"1": "TEXT"}
+        assert record["page_categories"] == {"3": "TEXT"}
         assert [p.get("category") for p in record["pages"]] == [None, None, "TEXT"]
 
     def test_a_position_that_is_another_pages_label_is_refused(self, client, fake_pdfium):
@@ -991,3 +994,92 @@ class TestInputDistribution:
             input_distribution("rendered-pdf", "application/pdf")
         with pytest.raises(ValueError):
             input_distribution("scan", None)
+
+
+# ---------------------------------------------------------------------------------------
+# The document's job crate (atrium-project#84 Q23)
+# ---------------------------------------------------------------------------------------
+
+
+class TestParadataJob:
+    """Both operations take the job crate as the `paradata_job` part and return it with this call's run
+    in page-classification's own block, every other block as sent (`atrium_service.job_with_action`). A
+    part that is not a job crate is refused before any model runs; a re-run of the same step on the same
+    inputs follows `ATRIUM_PARADATA_JOB_ON_RERUN`."""
+
+    @staticmethod
+    def _job_with_an_earlier_step():
+        """A job crate already holding ocr-postprocess's run, as the record builder would return it."""
+        return rc.put_block(rc.job_crate("CTX01"), "ocr-postprocess", [rc._sample_paradata()[0]])
+
+    @staticmethod
+    def _image_call(client, job, **extra):
+        files = {
+            "file": ("CTX01_0001.png", _png_bytes(), "image/png"),
+            "document_json": ("CTX01.document.json", json.dumps(_upstream_baseline()).encode(), "application/json"),
+        }
+        if job is not None:
+            files["paradata_job"] = ("CTX01.job.json", rc.to_json(job).encode(), "application/json")
+        return client.post("/predict_image", data={"version": "v4.3", "topn": 3, **extra}, files=files)
+
+    def test_predict_image_returns_the_job_crate_with_its_run_in_its_own_block(self, client):
+        job = TestParadataJob._job_with_an_earlier_step()
+        body = TestParadataJob._image_call(client, job).json()
+        returned = body["paradata_job"]
+        assert sorted(rc.blocks_of(returned)) == ["ocr-postprocess", "page-classification"]
+        assert rc.check_update(job, returned, "page-classification") == []
+        (run,) = rc.blocks_of(returned)["page-classification"]
+        assert run["run_uuid"] == body["paradata"]["@id"]
+
+    def test_predict_document_returns_the_job_crate_too(self, client, fake_pdfium):
+        job = TestParadataJob._job_with_an_earlier_step()
+        response = client.post(
+            "/predict_document",
+            data={"version": "v4.3", "topn": 3, "document_json_out": "true"},
+            files={
+                "file": ("CTX01.pdf", b"%PDF-1.4 fake", "application/pdf"),
+                "paradata_job": ("CTX01.job.json", rc.to_json(job).encode(), "application/json"),
+            },
+        )
+        assert response.status_code == 200
+        returned = response.json()["paradata_job"]
+        assert rc.check_update(job, returned, "page-classification") == []
+        assert rc.verify_job_crate(returned) == []
+
+    def test_without_a_job_crate_none_comes_back(self, client, fake_pdfium):
+        assert TestParadataJob._image_call(client, None).json()["paradata_job"] is None
+        response = client.post(
+            "/predict_document",
+            data={"version": "v4.3", "topn": 3},
+            files={"file": ("CTX01.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        )
+        assert "paradata_job" not in response.json()
+
+    def test_a_part_that_is_not_a_job_crate_is_refused_before_inference(self, client, monkeypatch):
+        from service import api
+
+        def no_inference(*args, **kwargs):
+            raise AssertionError("the model ran on a request that is refused")
+
+        monkeypatch.setattr(api.manager, "predict_detailed", no_inference)
+        edited = json.loads(rc.to_json(TestParadataJob._job_with_an_earlier_step()))
+        edited["@graph"][1]["name"] = "edited by hand"
+        for raw in (b"{not json", json.dumps(edited).encode()):
+            response = client.post(
+                "/predict_image",
+                data={"version": "v4.3"},
+                files={
+                    "file": ("CTX01_0001.png", _png_bytes(), "image/png"),
+                    "paradata_job": ("CTX01.job.json", raw, "application/json"),
+                },
+            )
+            assert response.status_code == 422 and response.json()["reason"] == "invalid_paradata_job"
+
+    def test_a_rerun_on_the_same_inputs_follows_the_policy(self, client, monkeypatch):
+        first = TestParadataJob._image_call(client, rc.job_crate("CTX01")).json()["paradata_job"]
+        replaced = TestParadataJob._image_call(client, first).json()["paradata_job"]
+        assert len(rc.blocks_of(replaced)["page-classification"]) == 1
+        assert rc.blocks_of(replaced) != rc.blocks_of(first)  # the later run replaced the earlier one
+        monkeypatch.setenv("ATRIUM_PARADATA_JOB_ON_RERUN", "fail")
+        refused = TestParadataJob._image_call(client, replaced)
+        assert refused.status_code == 409 and refused.json()["reason"] == "invalid_paradata_job"

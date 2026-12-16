@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM Page Classification API",
     "description": "API for classifying historical document page images.",
-    "version": "2.0.2-beta",
+    "version": "2.1.0-beta",
     "x-atrium-service": "atrium-page-classification"
   },
   "paths": {
@@ -163,7 +163,7 @@
     "/predict_image": {
       "post": {
         "summary": "Predict Image",
-        "description": "Classify a single uploaded image.",
+        "description": "Classify a single uploaded image. The paradata name it by `original_name`, the workflow's name for\nthe original (`original` without one; atrium-project#84, 13 December).",
         "operationId": "predict_image",
         "requestBody": {
           "content": {
@@ -198,6 +198,16 @@
           },
           "500": {
             "description": "Processing failed. Report it; do not retry blindly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -242,7 +252,7 @@
     "/predict_document": {
       "post": {
         "summary": "Predict Document",
-        "description": "Extracts pages from a PDF and classifies each page (or the `pages` selection).",
+        "description": "Extracts pages from a PDF and classifies each page (or the `pages` selection). The original is\nnamed by `original_name`, the workflow's name for it (atrium-project#84, 13 December).",
         "operationId": "predict_document",
         "requestBody": {
           "content": {
@@ -277,6 +287,16 @@
           },
           "500": {
             "description": "Processing failed. Report it; do not retry blindly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The resource is not in a state that allows this request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -456,7 +476,7 @@
             }
           },
           "page_categories": {
-            "description": "Owner: page-classification. Predicted category per page label, for the pages forced to the ATR and the pages with `figure` blocks (H3, atrium-project#84 decision 4); a page without a category was not selected. Values come from the `page-category` scheme in the hub-canonical atrium_vocab.py -- 11 concepts, `atrium_vocab.labels_for('page-category')` -- and each has a stable URI via `atrium_vocab.concept_uri('page-category', value)`. Deliberately NOT constrained by `enum`: page-classification derives its label list from the filesystem at runtime (utils.py collect_images), so an enum here would turn a naming slip into a hard pipeline failure instead of the advisory NOTE the registry raises. See docs/skos_strategy.md 4.",
+            "description": "Owner: page-classification. Predicted category per page (keyed as pages[].page, the physical page number as a string), for the pages forced to the ATR and the pages with `figure` blocks (H3, atrium-project#84 decision 4); a page without a category was not selected. Values come from the `page-category` scheme in the hub-canonical atrium_vocab.py -- 11 concepts, `atrium_vocab.labels_for('page-category')` -- and each has a stable URI via `atrium_vocab.concept_uri('page-category', value)`. Deliberately NOT constrained by `enum`: page-classification derives its label list from the filesystem at runtime (utils.py collect_images), so an enum here would turn a naming slip into a hard pipeline failure instead of the advisory NOTE the registry raises. See docs/skos_strategy.md 4.",
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -470,7 +490,7 @@
             ]
           },
           "pages": {
-            "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict and needs_atr live in docproc's routing (D27).",
+            "description": "Owner of the rows: the record builder (ocr-postprocess), one row for every page of the original, empty pages included (D29). page-classification adds category fields to the pages forced to the ATR and the pages with `figure` blocks (a page without one was not selected); nlp-enrich adds teitok_surface. Field-level ownership — never co-mutated. The page's text-layer verdict, its route and whether it was forced to the ATR live in docproc's routing (`text_layer_verdict`, `route`, `forced`; D27).",
             "type": "array",
             "items": {
               "type": "object",
@@ -481,7 +501,7 @@
               "properties": {
                 "page": {
                   "type": "string",
-                  "description": "The printed page label as a string, so 'iv' or 'A-1' survive; written by the record builder, and what lines[].page and entities[].page name. Consumers must NOT derive ordering from it — use page_index."
+                  "description": "The physical page number as a string, equal to `page_index` (`\"1\"`, `\"2\"`, …): ARÚP keeps physical page numbers only for now, so a printed label (`i`, `ii`) is not carried (atrium-project#84, 13 December). Written by the record builder; what lines[].page, entities[].page, enrichment.items[].page and the page keys of page_categories and keywords.pages name (`validate_document()` checks both). A string so that a printed label can be added later without a type change; consumers order pages by page_index."
                 },
                 "page_index": {
                   "type": "integer",
@@ -530,11 +550,11 @@
                   "not": {}
                 },
                 "needs_ocr": {
-                  "description": "REMOVED in 2.0 — became `needs_atr` in docproc's routing (D27).",
+                  "description": "REMOVED in 2.0 — docproc's routing says it: route `atr`, `forced` (D27).",
                   "not": {}
                 },
                 "needs_ocr_reason": {
-                  "description": "REMOVED in 2.0 — its reason is docproc's, with needs_atr (D27).",
+                  "description": "REMOVED in 2.0 — its reason is docproc's routing `reason` or `forced_reason` (D27).",
                   "not": {}
                 },
                 "ocr": {
@@ -605,7 +625,7 @@
               "properties": {
                 "page": {
                   "type": "string",
-                  "description": "Page LABEL, matching a pages[].page. A string for the same reason as there — 'iv' and 'A-1' must survive — so a writer must not pass an integer here: merge_block() keys rows on it, and a consumer sorting on int(page) needs pages[].page_index to order non-numeric labels."
+                  "description": "The page, as pages[].page has it: the physical page number as a string (atrium-project#84, 13 December). A writer must not pass an integer here: merge_block() keys rows on it."
                 },
                 "line": {
                   "type": "integer",
@@ -647,7 +667,7 @@
                   "enum": [
                     "block"
                   ],
-                  "description": "Written by the record builder only: `block` marks a row that holds a whole docproc block scored as one unit, because the block came without lines and with no line break in its text (D18 rule 5). The row keeps its categ and quality_score (rule 1) but stays out of the calibrated statistics: pages[].quality_score and quality_summary.lines.by_categ (counted as quality_summary.lines.block_units). Absent: a visual line. The name is proposed by this implementation (atrium-project#84)."
+                  "description": "Written by the record builder only: `block` marks a row that holds a whole docproc block scored as one unit, because the block came without lines and with no line break in its text (D18 rule 5). The row keeps its categ and quality_score (rule 1) but stays out of the calibrated statistics: pages[].quality_score and quality_summary.lines.by_categ (counted as quality_summary.lines.block_units). Absent: a visual line. The name is ARÚP's, confirmed on atrium-project#84 (13 December)."
                 },
                 "categ": {
                   "type": "string",
@@ -849,6 +869,11 @@
                       "$ref": "#/components/schemas/AtriumDocument_line_key"
                     }
                   ],
+                  "dependentRequired": {
+                    "additional_categories": [
+                      "additional_category_ids"
+                    ]
+                  },
                   "properties": {
                     "locator": {
                       "type": "string",
@@ -859,7 +884,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "Page label: the record line's page, or, for a document-level item, the nearest PAGE_BREAK / '## Page N' marker. With `line`, the record's line key ($defs/line_key)."
+                      "description": "The page, as pages[].page has it (the physical page number as a string): the record line's page, or, for a document-level item, the nearest PAGE_BREAK / '## Page N' marker, which must name a page of the record (`validate_document()`). With `line`, the record's line key ($defs/line_key)."
                     },
                     "extracted_keywords_cs": {
                       "type": "array",
@@ -875,7 +900,7 @@
                     },
                     "teater_category": {
                       "type": "string",
-                      "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2)."
+                      "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2). AMČR stores up to three terms a line, each with its concept IDs (atrium-project#84, 13 December): keyword-extract writes this term with `teater_category_ids` (a record of a release before 2.1.0-beta may lack them). Being first ranks it; it does not make the further terms wrong."
                     },
                     "teater_category_ids": {
                       "type": "array",
@@ -901,9 +926,9 @@
                     },
                     "additional_categories": {
                       "type": "array",
-                      "maxItems": 4,
+                      "maxItems": 2,
                       "uniqueItems": true,
-                      "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Empty when no other term applies and on a meta-text line; never `teater_category` again. Written by keyword-extract (`TERMS_PER_LINE`, 3 by default, at most 5 terms in all; keyword-extract#2).",
+                      "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Each is as valid as the first; the order only ranks them. Empty when no other term applies and on a meta-text line; never `teater_category` again. AMČR stores up to three terms a line, so at most two here, each with its IDs in `additional_category_ids` (atrium-project#84, 13 December). Written by keyword-extract (`TERMS_PER_LINE`, 1 to 3, 3 by default; keyword-extract#2).",
                       "items": {
                         "type": "string",
                         "minLength": 1
@@ -911,8 +936,8 @@
                     },
                     "additional_category_ids": {
                       "type": "array",
-                      "maxItems": 4,
-                      "description": "The records behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`.",
+                      "maxItems": 2,
+                      "description": "The concept IDs behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`. Required with `additional_categories`, and as long as it (`validate_document()`).",
                       "items": {
                         "type": "array",
                         "items": {
@@ -1175,7 +1200,7 @@
               }
             ],
             "title": "Distribution",
-            "description": "Optional: which AMČR distribution the PDF is, as the call's paradata `object` names it: `original`, or `rendered-pdf`, an office document's rendered PDF from digital-convert, whose pages the docproc numbers, named `stored: false` (atrium-project#84 decision 5; a stand-in name). Empty (the default): `rendered-pdf` when the `document_json` record's `source.media_type` is an office document's (DOCX, DOC, ODT, RTF), else `original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`)."
+            "description": "Optional: which AMČR distribution the PDF is, as the call's paradata `object` names it: `original`, or `rendered-pdf`, an office document's rendered PDF from digital-convert, whose pages the docproc numbers, named `stored: false` (atrium-project#84 decision 5; a stand-in name). Empty (the default): `rendered-pdf` when the `document_json` record's `source.media_type` is an office document's (DOCX, DOC, ODT, RTF), else `original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`). The original is named by `original_name` (atrium-project#84, 13 December)."
           },
           "page_selection": {
             "anyOf": [
@@ -1188,6 +1213,24 @@
             ],
             "title": "Page Selection",
             "description": "Optional: the rule the `pages` were selected by, recorded with its statement in the call's paradata `parameters.page_selection`, so a page without a category reads as not selected (atrium-project#84 decision 4): `forced+figures` (the pages forced to the ATR and the pages with figure blocks), `explicit` (the caller's own list) or `all`. Empty (the default): `explicit` when `pages` is sent, else `all`. `all` with `pages`, or another rule without them, is refused (422)."
+          },
+          "paradata_job": {
+            "type": "string",
+            "contentMediaType": "application/json",
+            "title": "Paradata Job",
+            "description": "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step returned it. The response returns it as `paradata_job` with this call's run added to this service's own block; every other block is left as it was. A re-run of the same step on the same inputs replaces the earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A job crate that is not one is refused with 422 `invalid_paradata_job`."
+          },
+          "original_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Name",
+            "description": "Optional: the AMČR distribution name of the original file, as the workflow stores it. The call's paradata name the original by it, unchanged; without it, `original`. A name with whitespace, a control character or `://`, longer than 128 characters, or another AMČR distribution's (`atrium/document-json`, …) is refused (422 `invalid_original_name`)."
           }
         },
         "type": "object",
@@ -1235,6 +1278,24 @@
             "title": "Per Model",
             "description": "Also return each model revision's own `topn` categories (`per_model`): with `version=all`, the five ensemble members' votes behind the averaged `predictions` — what the CLI's `--best --save-intermediates` writes, one CSV per model. Default false: the response is as before.",
             "default": false
+          },
+          "paradata_job": {
+            "type": "string",
+            "contentMediaType": "application/json",
+            "title": "Paradata Job",
+            "description": "Optional: the document's job crate (`atrium_rocrate.job_crate`, RO-Crate 1.2 JSON), as the previous step returned it. The response returns it as `paradata_job` with this call's run added to this service's own block; every other block is left as it was. A re-run of the same step on the same inputs replaces the earlier run, keeps it, or is refused with 409 (`ATRIUM_PARADATA_JOB_ON_RERUN`: replace, keep, fail). A job crate that is not one is refused with 422 `invalid_paradata_job`."
+          },
+          "original_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Name",
+            "description": "Optional: the AMČR distribution name of the original file, as the workflow stores it. The call's paradata name the original by it, unchanged; without it, `original`. A name with whitespace, a control character or `://`, longer than 128 characters, or another AMČR distribution's (`atrium/document-json`, …) is refused (422 `invalid_original_name`)."
           }
         },
         "type": "object",
@@ -1497,6 +1558,17 @@
               }
             ],
             "description": "The call's paradata: its Process Run Crate `CreateAction` (paradata 3.0, atrium-project#84). `object` names the PDF read (the original, or an office document's rendered PDF: `distribution`) and the record version read by SHA-512; `result` names the record written, with the blocks and fields this call wrote."
+          },
+          "paradata_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCrate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request sent `paradata_job`: the document's job crate with this call's run added to page-classification's block; every other block is as it was sent. Pass it to the next step."
           }
         },
         "additionalProperties": true,
@@ -1729,6 +1801,17 @@
             ],
             "title": "Per Model",
             "description": "Only with `per_model=true`: each model revision's own `topn` categories, keyed by revision — the ensemble members' votes behind `predictions` (the CLI's `--best --save-intermediates`); else null."
+          },
+          "paradata_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCrate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the request sent `paradata_job`: the document's job crate with this call's run added to page-classification's block; every other block is as it was sent. Pass it to the next step."
           }
         },
         "type": "object",
@@ -1743,6 +1826,31 @@
         ],
         "title": "ImageResponse",
         "description": "`/predict_image`: the categories of one page image, and its record when one was asked for."
+      },
+      "JobCrate": {
+        "properties": {
+          "@context": {
+            "title": "@Context",
+            "description": "The JSON-LD context: RO-Crate 1.2, plus the terms ATRIUM adds."
+          },
+          "@graph": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "@Graph",
+            "description": "The flat graph: the metadata descriptor, the root (the document), and each run's entities."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "@context",
+          "@graph"
+        ],
+        "title": "JobCrate",
+        "description": "The document's job crate (atrium-project#84 Q23): every step's run, one block per service.\n\nAn RO-Crate 1.2 / Process Run Crate 0.5 metadata file whose root is the document. Each run is a\n`CreateAction` built from its paradata record (`paradataRecord`), and only its own service adds to\nits block; the rest of the file is derived from the blocks. Returned as `paradata_job` when the\nrequest carried one, with this call's run added; pass it to the next step as it is.\n`atrium_rocrate.merge_job()` makes the paradata AMČR stores per distribution from it."
       },
       "LimitMeta": {
         "properties": {
@@ -2187,7 +2295,7 @@
             "properties": {
               "page": {
                 "type": "string",
-                "description": "The page label, as lines[].page."
+                "description": "The page, as lines[].page: the physical page number as a string."
               }
             }
           }
@@ -2256,13 +2364,26 @@
       ]
     },
     "ocr_text_layer": {
-      "description": "DEPRECATED since doc-schema-v2 (atrium-project#84, H12): no service sends it. It meant: the PDF's text layer is an earlier OCR run's invisible text over page images (HTTP 422). Such pages are now marked `needs_atr` in docproc's routing, and the document goes through the ATR.",
+      "description": "DEPRECATED since doc-schema-v2 (atrium-project#84, H12): no service sends it. It meant: the PDF's text layer is an earlier OCR run's invisible text over page images (HTTP 422). Such pages are now routed `atr` in docproc's routing, and the ATR reads them.",
       "statuses": [
         422
       ]
     },
     "source_digest_mismatch": {
       "description": "The record sent with the request names the original by its `source.sha512`, and the uploaded file is not that file (HTTP 422): the record would describe one file under another file's identity. Send the original the seed was made for, or a seed made for this file; do not retry unchanged.",
+      "statuses": [
+        422
+      ]
+    },
+    "invalid_paradata_job": {
+      "description": "The job crate sent as `paradata_job` cannot take this call's run (atrium-project#84 Q23). HTTP 422 when it is not a job crate: not UTF-8 JSON, not an RO-Crate, or a file that is not the rendering of its blocks (an entity was edited outside its service's block), or the request asked for an answer that cannot carry it (bare XML); `errors` lists what is wrong. HTTP 409 when the service's block already holds a run of the same step on the same inputs and the deployment's re-run policy (`ATRIUM_PARADATA_JOB_ON_RERUN`) is `fail`. Send the job crate as the last step returned it; do not retry unchanged.",
+      "statuses": [
+        409,
+        422
+      ]
+    },
+    "invalid_original_name": {
+      "description": "The `original_name` sent is not a name the original can be stored under (HTTP 422): it holds whitespace, a control character or `://`, is longer than 128 characters, or is another AMČR distribution's name (`atrium/document-json`, `atr/docproc-json`, …). The original is recorded by the name the workflow passes, never renamed (atrium-project#84, 13 December). Send the name AMČR stores the original under, or none for `original`; do not retry unchanged.",
       "statuses": [
         422
       ]
@@ -2276,6 +2397,6 @@
   },
   "x-atrium-record-schema": {
     "schema_version": "2.0",
-    "sha256": "eb9fc2cce33852ea4cc7fe1736d765b631356b7fa42a887e2a25ed2a8fc60ce9"
+    "sha256": "c16d2d771ccc053f7a8290349218792092c12664ad4caec0f3bb53e86b54d42f"
   }
 }

@@ -4,7 +4,7 @@ on:
   # No tag or release trigger: release.yml checks a version tag's version and scans its images before
   # publishing, and a release created with GITHUB_TOKEN starts no workflow.
   pull_request:
-    branches: [ "test", "clip", "vit", "master" ]
+    branches: [ "test", "clip", "vit", "master", "research" ]
   schedule:
     - cron: '0 3 * * 1' # Weekly scan
 
@@ -22,7 +22,7 @@ jobs:
       contents: read
       packages: read
       security-events: write # Required to upload SARIF to the Security tab
-    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
+    uses: ufal/atrium-project/.github/workflows/security.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1
     # No `secrets:` block: security.reusable.yml consumes no secrets at all
     # (Trivy/SBOM read a public GHCR image, version-check reads the tree).
     # It previously carried `secrets: inherit` for no reason (#18).

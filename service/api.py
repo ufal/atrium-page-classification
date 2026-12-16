@@ -49,7 +49,6 @@ except ImportError:
 # the fast lane; see service/document_json.py's docstring for why that matters here.
 try:
     from .document_json import (
-        ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
         PageLabelConflict,
         baseline_media_type,
@@ -64,7 +63,6 @@ try:
     )
 except ImportError:
     from document_json import (
-        ORIGINAL_DISTRIBUTION,
         DistributionMismatch,
         PageLabelConflict,
         baseline_media_type,
@@ -82,10 +80,13 @@ except ImportError:
 # enforced by para-drift.reusable.yml — same relative-vs-bare import dance.
 try:
     from .atrium_service import (
+        JOB_PART_DESCRIPTION,
+        ORIGINAL_NAME_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
         InfoBase,
+        JobCrate,
         LimitNote,
         ServiceState,
         add_cors,
@@ -95,7 +96,10 @@ try:
         attach_openapi_contract,
         build_info,
         error_responses,
+        job_with_action,
         operation_id,
+        parse_job_part,
+        parse_original_name,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -103,10 +107,13 @@ try:
     )
 except ImportError:
     from atrium_service import (
+        JOB_PART_DESCRIPTION,
+        ORIGINAL_NAME_DESCRIPTION,
         AtriumDocument,
         AtriumHTTPError,
         CreateAction,
         InfoBase,
+        JobCrate,
         LimitNote,
         ServiceState,
         add_cors,
@@ -116,7 +123,10 @@ except ImportError:
         attach_openapi_contract,
         build_info,
         error_responses,
+        job_with_action,
         operation_id,
+        parse_job_part,
+        parse_original_name,
         parse_record_part,
         read_tool_version,
         read_upload_bounded,
@@ -476,6 +486,13 @@ class PredictionResult(BaseModel):
     score: float = Field(description="Its score, from 0 to 1; the ensemble's is the mean of the models'.")
 
 
+#: What a response's `paradata_job` is (atrium-project#84 Q23).
+_JOB_OUT_DESC = (
+    "Only when the request sent `paradata_job`: the document's job crate with this call's run added to "
+    "page-classification's block; every other block is as it was sent. Pass it to the next step."
+)
+
+
 class ImageResponse(BaseModel):
     """`/predict_image`: the categories of one page image, and its record when one was asked for."""
 
@@ -525,6 +542,7 @@ class ImageResponse(BaseModel):
             "ensemble members' votes behind `predictions` (the CLI's `--best --save-intermediates`); else null."
         ),
     )
+    paradata_job: Optional[JobCrate] = Field(None, description=_JOB_OUT_DESC)
 
 
 class PagePredictions(BaseModel):
@@ -588,6 +606,7 @@ class DocumentResponse(BaseModel):
             "version read by SHA-512; `result` names the record written, with the blocks and fields this call wrote."
         ),
     )
+    paradata_job: Optional[JobCrate] = Field(None, description=_JOB_OUT_DESC)
 
 
 class PcInfo(InfoBase):
@@ -637,7 +656,8 @@ _DISTRIBUTION_DESC = (
     "`rendered-pdf`, an office document's rendered PDF from digital-convert, whose pages the docproc numbers, named "
     "`stored: false` (atrium-project#84 decision 5; a stand-in name). Empty (the default): `rendered-pdf` when "
     "the `document_json` record's `source.media_type` is an office document's (DOCX, DOC, ODT, RTF), else "
-    "`original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`)."
+    "`original`. A value that contradicts the record's media type is refused (422, `cause: distribution_mismatch`). "
+    "The original is named by `original_name` (atrium-project#84, 13 December)."
 )
 _PER_MODEL_DESC = (
     "Also return each model revision's own `topn` categories (`per_model`): with `version=all`, the five ensemble "
@@ -731,6 +751,15 @@ async def _read_record_part(document_json: Optional[UploadFile]) -> Optional[byt
     return raw if parse_record_part(raw, "document_json") is not None else None
 
 
+async def _read_job_part(paradata_job: Optional[UploadFile]) -> Optional[Dict[str, Any]]:
+    """The document's job crate the request carries (atrium-project#84 Q23), read and checked BEFORE
+    any model runs, or None. Bounded like the main upload; one that is not a job crate is refused,
+    422 `invalid_paradata_job`."""
+    if paradata_job is None:
+        return None
+    return parse_job_part(await read_upload_bounded(paradata_job, MAX_UPLOAD.get(), "paradata_job"))
+
+
 async def _document_json_part(
     wants_record: bool,
     baseline_bytes: Optional[bytes],
@@ -801,7 +830,7 @@ def get_info():
     response_model=ImageResponse,
     responses={
         200: {"description": "The categories, and the record when one was asked for."},
-        **error_responses(413, 415, 503),
+        **error_responses(409, 413, 415, 503),
     },
 )
 async def predict_image(
@@ -813,8 +842,14 @@ async def predict_image(
     ),
     document_json_out: bool = Form(False, description=_DOCUMENT_JSON_OUT_DESC),
     per_model: bool = Form(False, description=_PER_MODEL_DESC),
+    paradata_job: UploadFile = File(
+        None, description=JOB_PART_DESCRIPTION, json_schema_extra={"contentMediaType": "application/json"}
+    ),
+    original_name: Optional[str] = Form(None, description=ORIGINAL_NAME_DESCRIPTION),
 ):
-    """Classify a single uploaded image."""
+    """Classify a single uploaded image. The paradata name it by `original_name`, the workflow's name for
+    the original (`original` without one; atrium-project#84, 13 December)."""
+    source_name = parse_original_name(original_name)
     _refuse_if_draining()
     _refuse_if_warming()
     media_type = _media_type(file)
@@ -836,8 +871,9 @@ async def predict_image(
             accepted=["image/*"],
         )
     baseline_bytes = await _read_record_part(document_json)
+    job = await _read_job_part(paradata_job)
     run = _open_run("/predict_image", version=version, topn=topn)
-    run.add_input(ORIGINAL_DISTRIBUTION, content, media_type=file.content_type)
+    run.add_input(source_name, content, media_type=file.content_type)
 
     try:
         image = _open_image(content)  # reads the header only
@@ -865,6 +901,8 @@ async def predict_image(
             run,
         )
 
+        # One image is the page classified: rule `all`, as run.py records it for an image.
+        action = _action(run, page_selection=ALL)
         return ImageResponse(
             type="image",
             predictions=predictions,
@@ -872,9 +910,9 @@ async def predict_image(
             limits_applied=[],
             document_json=record,
             document_json_schema_error=schema_err,
-            # One image is the page classified: rule `all`, as run.py records it for an image.
-            paradata=_action(run, page_selection=ALL),
+            paradata=action,
             per_model=result.get("per_model") if per_model else None,
+            paradata_job=job_with_action(job, action),
         )
     except (HTTPException, LimitExceeded):
         raise
@@ -891,7 +929,7 @@ async def predict_image(
             "model": DocumentResponse,
             "description": "The categories of every page, and the record when one was asked for.",
         },
-        **error_responses(413, 415, 503),
+        **error_responses(409, 413, 415, 503),
     },
 )
 async def predict_document(
@@ -906,8 +944,14 @@ async def predict_document(
     per_model: bool = Form(False, description=_PER_MODEL_DESC),
     distribution: Optional[str] = Form(None, description=_DISTRIBUTION_DESC),
     page_selection: Optional[str] = Form(None, description=_PAGE_SELECTION_DESC),
+    paradata_job: UploadFile = File(
+        None, description=JOB_PART_DESCRIPTION, json_schema_extra={"contentMediaType": "application/json"}
+    ),
+    original_name: Optional[str] = Form(None, description=ORIGINAL_NAME_DESCRIPTION),
 ):
-    """Extracts pages from a PDF and classifies each page (or the `pages` selection)."""
+    """Extracts pages from a PDF and classifies each page (or the `pages` selection). The original is
+    named by `original_name`, the workflow's name for it (atrium-project#84, 13 December)."""
+    source_name = parse_original_name(original_name)
     _refuse_if_draining()
     _refuse_if_warming()
     media_type = _media_type(file)
@@ -939,8 +983,9 @@ async def predict_document(
             accepted=["application/pdf"],
         )
     baseline_bytes = await _read_record_part(document_json)
+    job = await _read_job_part(paradata_job)
     try:
-        source = input_distribution(distribution, baseline_media_type(baseline_bytes))
+        source = input_distribution(distribution, baseline_media_type(baseline_bytes), source_name)
     except DistributionMismatch as exc:
         raise AtriumHTTPError(422, f"distribution: {exc}.", cause="distribution_mismatch") from exc
     except ValueError as exc:
@@ -992,6 +1037,8 @@ async def predict_document(
         if schema_err:
             response["document_json_schema_error"] = schema_err
         response["paradata"] = _action(run, pages, rule)
+        if job is not None:
+            response["paradata_job"] = job_with_action(job, response["paradata"])
         return response
     except (HTTPException, LimitExceeded):
         raise
