@@ -12,8 +12,8 @@ keywords:
   - "page classification"
   - "digital archives"
   - "archaeology"
-version: "2.0.2-beta"
-date-released: "2026-12-04"
+version: "2.1.0-beta"
+date-released: "2026-12-15"
 authors:
   - family-names: "Lutsai"
     given-names: "Kateryna"

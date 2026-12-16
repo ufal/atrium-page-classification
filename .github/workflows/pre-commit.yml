@@ -9,7 +9,7 @@ name: pre-commit
 
 on:
   pull_request:
-    branches: [test, vit, clip, master]
+    branches: [test, vit, clip, master, research]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,4 +20,4 @@ permissions:
 
 jobs:
   pre-commit:
-    uses: ufal/atrium-project/.github/workflows/pre-commit.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
+    uses: ufal/atrium-project/.github/workflows/pre-commit.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1

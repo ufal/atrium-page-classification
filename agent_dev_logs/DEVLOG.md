@@ -6,8 +6,11 @@
 > atrium-project#77). **v1.9.5-beta** (2026-10-19, the runbook) is the first immutable release (atrium-project#72).
 > Since: **v1.13.0-beta** (11-06, the Galaxy entry point) · **v1.14.2-beta** (11-08, atrium-project#10's fixes) · **v2.0.0-beta** (2026-11-28, `9d5f4b8`: record 2.0,
 > atrium-project#84's decisions; immutable, with `images.json`); v1.14.0-beta and v1.14.1-beta were tagged,
-> not released. `test` = `vit` (the default branch) = the tag; `master` is `1e80e7a`. Hub workflows pinned to
-> `ff0a8ea` (`v1`). Latest entry: 2026-12-06 (the research split's pull request: the hub's record schema, Pillow; not pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
+> not released; then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `f8bf6ff`: the research split (#89)
+> and its docs commit, unreleased until 2.1.0-beta; `vit` (the default branch) = `fa3d408` (#89) catches up with the
+> release pull request; `master` is `1e80e7a`. `research` holds the experiments and takes the files `test` updated by
+> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23: the job crate through the service, `--paradata-dir`; not
+> pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
 > rounds 8 and 9 of 11-16._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
@@ -1398,3 +1401,95 @@ Documentation only; no code, test or configuration change.
   CONTRIBUTING and the logs by name; four workflows get the pin only, and the files #89 stripped keep their `research`
   versions. Checked on a throwaway branch: no file deleted, no old pin left, and a rebase afterwards changes nothing.
 * **Not pushed.**
+
+## 2026-12-06 — before 2.1.0-beta: the moved parts named with their links
+
+* **Asked (the user, 12-06):** review `test`, `vit` and `research` and close the gaps before 2.1.0-beta; `research`
+  never tracks `test` and takes the files `test` updated by name at each tag release.
+* **Found:** #89 merged; `test` = `f8bf6ff` (with the docs commit after it), `vit` = `fa3d408` (the release pull request
+  closes the gap); `research` (`7076c1d`) synced from `f8bf6ff` by file, no file lost, no old pin. The `v2.1.0-beta` row
+  named the scripts and results only as kinds; `data_scripts/pdf_rasteriser_comparison.md` showed a command of a script
+  now on `research`.
+* **Docs:** the README's "On the `research` branch" section names every moved part with a link; the `v2.1.0-beta` row
+  names the files and links the branch (`result/tables/` stays); the rasteriser page says where its script is;
+  CONTRIBUTING's research section says how it is synced.
+* **Logs:** Status lines in plan and digest 58.
+* **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
+  for `v2.1.0-beta`.
+* **Not pushed.**
+
+## 2026-12-09 — atrium-project#84 Q23: the job crate through the service; `--paradata-dir`
+* **Asked (the user, 12-08/09):** the hub's job crate (one block per service; the merge into
+  `paradata/<distribution>`) needs every service operation that returns paradata to take and return it.
+* **Done (not pushed):**
+  * The shared modules are re-vendored from the hub's #84 Q23 commit.
+  * `/predict_image` and `/predict_document` take `paradata_job` (a form part, read and checked before any model
+    runs) and return it with the call's run in page-classification's block. A part that is not a job crate is refused
+    with 422 `invalid_paradata_job`, and a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` with 409, which both
+    operations declare (the hub's follow-up rule). `service/openapi.json` is re-exported.
+  * `run.py --paradata-dir`: the flag, else `$PARADATA_DIR`, else `<FOLDER_RESULTS>/paradata` (the E2E needed it).
+    With `ATRIUM_PARADATA_JOB` set, a run also joins that job crate.
+  * `.env.example` documents `ATRIUM_PARADATA_JOB`, `ATRIUM_PARADATA_JOB_ON_RERUN` and `PARADATA_DIR`.
+  * Docs: `service/README.md` (the field, the errors, the setting), `docs/reference/cli.md`,
+    `docs/reference/paradata.md`, `docs/usage.md`, and the CONTRIBUTING `v2.1.0-beta` row.
+* **Tests:** `TestParadataJob` in `tests/test_service_document_json.py`, and a `--paradata-dir` test in
+  `tests/test_run.py`. The fast lane gives 639 passed, 11 skipped. The vendored `test_openapi_contract.py` rule
+  passes, and fails on the old routes.
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  2 (a), the evaluation tables' real record ids may stay, labelled as predictions and test results; 5 (a),
+  physical page numbers only; 6 (a), the original's name is whatever the workflow passes in; 8 (b) proposed,
+  pages with drawings stay in page classification (already so: `forced+figures` takes every figure page).
+* **Built (not pushed):**
+  * `result/README.md`: the `FILE` ids are real AMČR records, the class and score columns predictions, the `_EVAL`
+    tables test results; none of it verified AMČR data. `README.md` points to it.
+  * `/predict_image` and `/predict_document` take `original_name`; `distribution` keeps its roles, and `original`
+    is named by the passed name (`input_distribution`); 422 `invalid_original_name`. `service/openapi.json`
+    re-exported (with the torch stub), `service/README.md`, the CONTRIBUTING row.
+  * The tests' born-digital records are numbered `1`…`3` (they were `i`, `ii`, `1`); the label-conflict guard is
+    kept, tested on a record that breaks the rule on purpose.
+  * The shared modules re-vendored.
+* **Checked:** `/predict_document`'s answer gives the stored bytes back (`record_from_answer.py`). The fast lane gives
+  656 passed, 12 skipped; ruff is clean.
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-14 — v2.1.0-beta prepared (atrium-project#77)
+
+* **Asked (the user, 12-14):** the release check before the pilot handover, and the version bump for the tag.
+* **Merged before it:** the research split, the job crate, ARÚP's answers of 13 December (atrium-project#84), all on
+  `test` with green checks; the hub's `v1` (`a27c78f`) pinned, the shared modules identical to the hub's.
+* **Changed:** `CITATION.cff` (`2.1.0-beta`; `date-released` is the tag day), `setup/para_config.txt`,
+  `service/openapi.json` re-exported (the version only). The CONTRIBUTING `v2.1.0-beta` row: Status empty, as for a
+  released row.
+* **Checks:** `check_version.py --tag v2.1.0-beta --require-tag` passes; the fast suite gives 715 passed, 3 skipped.
+* **Not pushed;** the tag waits for motyc's agreement on atrium-project#77.
+
+## 2026-12-14 — the shared modules re-vendored for docproc 1.1 (ARUP-CAS/aiscr-docs-pipeline#21, #22)
+
+* The hub's docproc 1.1 change, copied as it is: `atrium_page_selection.py` reads 1.1's routing (`forced`,
+  `atr_pages`, `select_pages(..., assembled=)`); `atrium_paradata.py`/`atrium_rocrate.py` name the ATR's docproc of
+  the forced pages `docproc-atr` (not stored); the record schema's and the service's wording of the routing.
+  `service/openapi.json` re-exported (descriptions only). No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 — tool ids of unreleased builds (ARUP-CAS/aiscr-docs-pipeline#13)
+
+* **Re-vendored from the hub:** `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`. A run's tool is its release
+  page only for a released version; a build whose version names its commit (`git-<sha>`, `0.1.0.dev0+<sha>`) is
+  `<repository>/tree/<sha>`, any other development version its repository. The cluster run of 15 December had named
+  the ATR's dev build and the hub's assemble step by release pages that do not exist. No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 (second round) — before v2.1.0-beta: the ATR's run in the job crate
+
+* **Re-vendored from the hub:** `atrium_paradata.py`, `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`.
+  `atrium_rocrate.py --job-add-atr CRATE --atr-output FILE [--atr-stored] [--original-sha512 HEX]` adds the open
+  ATR's run to a document's job crate from the ATR's own RO-Crate (`atrium_paradata.atr_run_record`): the ATR and
+  its components with their own licences, a dated run, the original by name and SHA-512, and the exact bytes it
+  wrote as `atr/docproc-json` (stored) or `docproc-atr` (not stored). The stored docproc's paradata no longer name
+  an "unidentified" ATR run (aiscr-docs-pipeline#13).
+* **Release row:** `CONTRIBUTING.md`'s `v2.1.0-beta` row names the docproc 1.1 and ATR work.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.

@@ -166,11 +166,13 @@ def _table(tmp_path: Path):
     return pd.read_csv(path)
 
 
-def _born_digital(doc_id: str, labels) -> dict:
+def _born_digital(doc_id: str, labels, *, validate: bool = True) -> dict:
+    """A record as the record builder writes it: rows keyed by `page_index`, each `page` its physical
+    number (ARÚP, atrium-project#84, 13 December). `validate=False` builds a record that breaks that
+    rule on purpose, to show both sides refuse a page key that names another page."""
     from atrium_document import DocumentRecord, validate_document
 
     canvas = {"width": 60.0, "height": 80.0, "unit": "pt"}
-    # As the record builder (ocr-postprocess) writes it: labelled rows keyed by `page_index`.
     record = DocumentRecord(doc_id, "ocr-postprocess")
     record.set_source(sha512="0" * 128, filename=f"{doc_id}.pdf", media_type="application/pdf", origin="digital")
     record.merge_block(
@@ -182,7 +184,8 @@ def _born_digital(doc_id: str, labels) -> dict:
         key_fields=["page_index"],
     )
     data = record.to_dict()
-    validate_document(data)
+    if validate:
+        validate_document(data)
     return data
 
 
@@ -219,11 +222,11 @@ def test_the_page_selection_means_the_same_on_both_sides(cli, client, tmp_path):
 
 
 def test_a_born_digital_baseline_gets_its_own_page_labels_on_both_sides(cli, client, tmp_path):
-    """Both sides key the rows by `page_index` and `page_categories` by the record's own labels
-    (record schema 2.0, H2)."""
+    """Both sides key the rows by `page_index` and `page_categories` by the record's own pages, the
+    physical numbers (record schema 2.0, H2; atrium-project#84, 13 December)."""
     pdf = tmp_path / "CTX03.pdf"
     pdf.write_bytes(_pdf())
-    baseline = _born_digital("CTX03", ["i", "ii", "1"])
+    baseline = _born_digital("CTX03", ["1", "2", "3"])
     seed = tmp_path / "seed.document.json"
     seed.write_text(json.dumps(baseline), encoding="utf-8")
     out = tmp_path / "out.document.json"
@@ -258,9 +261,9 @@ def test_a_born_digital_baseline_gets_its_own_page_labels_on_both_sides(cli, cli
         cli_record["page_categories"]
         == body["document_json"]["page_categories"]
         == {
-            "i": "DRAW",
-            "ii": "TEXT",
             "1": "DRAW",
+            "2": "TEXT",
+            "3": "DRAW",
         }
     )
 
@@ -720,7 +723,7 @@ def test_a_position_that_is_another_pages_label_is_refused_on_both_sides(cli, cl
     leave the page out of the record without a word."""
     pdf = tmp_path / "CTX08.pdf"
     pdf.write_bytes(_pdf())
-    baseline = _born_digital("CTX08", ["i", "3"])
+    baseline = _born_digital("CTX08", ["1", "3"], validate=False)
     seed = tmp_path / "seed.document.json"
     seed.write_text(json.dumps(baseline), encoding="utf-8")
     out = tmp_path / "out.document.json"
@@ -750,7 +753,7 @@ def test_the_conflict_does_not_matter_without_a_record(cli, tmp_path):
     pdf = tmp_path / "CTX09.pdf"
     pdf.write_bytes(_pdf())
     seed = tmp_path / "seed.document.json"
-    seed.write_text(json.dumps(_born_digital("CTX09", ["i", "3"])), encoding="utf-8")
+    seed.write_text(json.dumps(_born_digital("CTX09", ["1", "3"], validate=False)), encoding="utf-8")
     assert cli(["-rev", "v4.4", "-f", str(pdf), "--no-hf", "-tn", "1", "--document-json", str(seed)]) == 0
     assert _cli_paradata(tmp_path)["action_status"] == "completed"
 
