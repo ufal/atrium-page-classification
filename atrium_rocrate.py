@@ -1936,6 +1936,11 @@ def merge_job(
     else:
         for name in names:
             ends = sorted(s for n, s in writer_of if n == name and (n, s) not in successors)
+            kept = [s for s in ends if writes[writer_of[(name, s)]][(name, s)]]
+            if len(ends) > 1 and len(kept) == 1:
+                # An unstored end beside the one stored version is an intermediate under the same name
+                # (digital-convert's docproc beside the ATR's on the November route), not a second version.
+                ends = kept
             if len(ends) > 1:
                 problems.append("{} has {} current versions ({}): a broken chain".format(name, len(ends), ", ".join(e[:16] for e in ends)))
             elif ends and writes[writer_of[(name, ends[0])]][(name, ends[0])]:

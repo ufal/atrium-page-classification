@@ -20,4 +20,4 @@ permissions:
 
 jobs:
   pre-commit:
-    uses: ufal/atrium-project/.github/workflows/pre-commit.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1
+    uses: ufal/atrium-project/.github/workflows/pre-commit.reusable.yml@4b1c8f8e118cb41651eee12d3363adb630f225a8  # v1

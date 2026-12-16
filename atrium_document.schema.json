@@ -513,7 +513,7 @@
   "$defs": {
     "bbox": {
       "type": "array",
-      "description": "[x_min, y_min, x_max, y_max] in the ONE coordinate space of the record and docproc (D28): the displayed page, origin at the top-left of the CropBox, after /Rotate, y increasing downwards, in units of 1/72 inch × UserUnit (the page's canvas). Pages converted from PCSS ALTO whose original cannot be matched may be in px (canvas.unit).",
+      "description": "[x_min, y_min, x_max, y_max] in the ONE coordinate space of the record and docproc (D28): the displayed page, origin at the top-left of the CropBox, after /Rotate, y increasing downwards, in points (1/72 inch) with the page's UserUnit applied once, as the docproc 1.1 draft says (the page's canvas). Pages converted from PCSS ALTO whose original cannot be matched may be in px (canvas.unit).",
       "items": {"type": "number"},
       "minItems": 4,
       "maxItems": 4
@@ -529,13 +529,13 @@
           "type": "string",
           "enum": ["pt", "px"],
           "default": "pt",
-          "description": "`pt`: 1/72 inch × user_unit; `px`: only for PCSS pages whose original cannot be matched."
+          "description": "`pt`: points (1/72 inch), the page's user_unit already applied; `px`: only for PCSS pages whose original cannot be matched."
         },
         "user_unit": {
           "type": "number",
           "exclusiveMinimum": 0,
           "default": 1,
-          "description": "The PDF page's UserUnit factor (name proposed in #84's implementation)."
+          "description": "The PDF page's UserUnit factor, for information: the boxes already include it (name proposed in #84's implementation)."
         },
         "pixel_ratio": {
           "type": "number",

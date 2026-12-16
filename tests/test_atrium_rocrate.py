@@ -914,6 +914,21 @@ class TestMerge:
         with pytest.raises(rc.MergeError, match="broken chain"):
             self._merge(chain + [stray])
 
+    def test_an_unstored_docproc_beside_the_stored_one_is_no_second_version(self, chain):
+        """The November route (chain run of 2026-12-16, R4): digital-convert's docproc, not stored, keeps its
+        name beside the ATR's stored one, and ocr-postprocess reads both. Without --store the draft check
+        took it for a second current version; two stored ends still are one."""
+        chain[0]["outputs"] = [_entry("atr/docproc-json", "1", stored=False)]
+        atr = _run("atr", 16, [_entry("original", "0")], [_entry("atr/docproc-json", "7")], minute=1)
+        atr["repository"] = "https://github.com/ARUP-CAS/aiscr-atr"
+        chain[1]["inputs"] = [_entry("atr/docproc-json", "7"), _entry("atr/docproc-json", "1", stored=False)]
+        result = self._merge(chain + [atr])
+        assert _mentions(result["paradata"]["atr/docproc-json"]) == [_uuid(16)]
+        assert _uuid(1) in _mentions(result["paradata"][_RECORD])
+        chain[0]["outputs"] = [_entry("atr/docproc-json", "1")]
+        with pytest.raises(rc.MergeError, match="broken chain"):
+            self._merge(chain + [atr])
+
     def test_an_incomplete_action_and_two_documents_are_problems(self, chain):
         chain[1]["tool_version"] = ""
         job = rc.job_crate("C-2")
