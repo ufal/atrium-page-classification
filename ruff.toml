@@ -57,12 +57,13 @@ known-first-party = [
     "para_licenses",
     "check_version",
     "atrium_openapi",
+    "atrium_assemble",
 ]
 
 [format]
 # THE VENDORED CANONICAL FILES ARE NOT THIS REPO'S TO FORMAT.
 #
-# `para-drift.reusable.yml` requires these 27 files to be BYTE-IDENTICAL across the
+# `para-drift.reusable.yml` requires these 29 files to be BYTE-IDENTICAL across the
 # hub and all five tool repos. But every tool repo runs `ruff-format` as a pre-commit
 # hook while the hub deliberately does not ("lint only; the hub is not auto-formatted"),
 # and `line-length` is not uniform across the ecosystem -- it is 120 here, in
@@ -112,5 +113,7 @@ exclude = [
     "tests/test_openapi_contract.py",
     "container_entrypoint.py",
     "tests/test_container_entrypoint_shared.py",
+    "atrium_assemble.py",
+    "tests/test_atrium_assemble.py",
     "docs/templates/shared/*.py",
 ]

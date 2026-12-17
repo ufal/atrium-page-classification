@@ -103,8 +103,9 @@ score. The command line writes CSV tables and a paradata log; the service answer
 
 In the AMČR pipeline, page-classification classifies the pages that go to the ATR, AIS CR's text-recognition
 service, beside the ATR, and the pages that show pictures: the pages forced to the ATR and the pages with `figure`
-blocks (pictures, charts, drawings) in the docproc, of a PDF or of an office document, or every page of a scanned
-image. For an office document it reads digital-convert's rendered PDF, whose pages
+blocks (pictures, charts, drawings, vector plans included: confirmed by ARÚP on
+[ARUP-CAS/aiscr-docs-pipeline#22](https://github.com/ARUP-CAS/aiscr-docs-pipeline/issues/22), 17 December) in the
+docproc, of a PDF or of an office document, or every page of a scanned image. For an office document it reads digital-convert's rendered PDF, whose pages
 the docproc numbers, and names it in its paradata as that distribution, not stored (`distribution`). The pipeline
 selects the pages (the hub's `atrium_page_selection`) and passes them as `pages` with the rule
 (`page_selection=forced+figures`); the paradata record both, so a page without a category reads as not selected.

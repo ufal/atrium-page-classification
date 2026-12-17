@@ -196,6 +196,14 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
   second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
 - `docs/reference/paradata.md` and `docs/reference/outputs.md` name the pattern.
 
+## Status — 12-17: Q4 confirmed; the re-vendor
+
+- **ARUP-CAS/aiscr-docs-pipeline#22 (motyc, 12-17):** pages with vector figures stay in page classification (Q4;
+  Dana may confirm in January). Already so: the pipeline selects forced pages and pages with `figure` blocks
+  (`atrium_page_selection`), vector drawings included; the README now says it was confirmed.
+- **Re-vendored:** `atrium_assemble.py` and its test (aiscr-docs-pipeline#13); `ruff.toml` names them (29 files, the
+  `known-first-party` entry), which the hub's manifest test reads.
+
 ## Depends on
 
 _(11-19: hub tasks done; the pipeline's hand-over of the selected pages (forced ∪ `figure` pages since
