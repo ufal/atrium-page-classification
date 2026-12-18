@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   api-contract:
-    uses: ufal/atrium-project/.github/workflows/api-contract.reusable.yml@4b1c8f8e118cb41651eee12d3363adb630f225a8  # v1
+    uses: ufal/atrium-project/.github/workflows/api-contract.reusable.yml@a3b45c2cbdd9f7bd5a94fad79d74b0dfbf32a814  # v1

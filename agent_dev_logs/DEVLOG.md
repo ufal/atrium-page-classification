@@ -9,9 +9,7 @@
 > not released; then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04). `test` = `f8bf6ff`: the research split (#89)
 > and its docs commit, unreleased until 2.1.0-beta; `vit` (the default branch) = `fa3d408` (#89) catches up with the
 > release pull request; `master` is `1e80e7a`. `research` holds the experiments and takes the files `test` updated by
-> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23: the job crate through the service, `--paradata-dir`; not
-> pushed). The "rounds 8 and 9" of 11-14 below are this repository's own count, not atrium-project#84's
-> rounds 8 and 9 of 11-16._
+> name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-18 (v2.1.1-beta prepared, for 21 December; not pushed)._
 > _Per-issue detail: `digests/58.digest.md` · `plans/58.plan.md` · `plans/doc-schema-v2.plan.md` (this repository's part of atrium-project#84)._
 > _Cross-repo/hub history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md` (deduplicated out of this file)._
 
@@ -1507,3 +1505,15 @@ Documentation only; no code, test or configuration change.
   `scripts/pin_hub_reusables.py` once the hub's pull request merges and `v1` moves.
 * **Docs:** the README's page selection names vector drawings, confirmed by ARÚP (aiscr-docs-pipeline#22, 12-17).
 * **Not pushed.**
+
+## 2026-12-18 — v2.1.1-beta prepared (to tag on 21 December)
+
+* **Why:** the merges since v2.1.0-beta (see the release row) go out as a patch release, so that the chain's proof
+  run for atrium-project#84's `doc-schema-v2` runs at a tag; a run from `test` names v2.1.0-beta in its crates.
+* **Version:** `CITATION.cff` 2.1.1-beta, released 2026-12-21; `setup/para_config.txt` v2.1.1-beta
+  (`check_version.py --tag v2.1.1-beta --require-tag` agrees); `service/openapi.json` re-exported with
+  `atrium_openapi.py export` (only `info.version` changes).
+* **Workflows:** the hub's reusables pinned to `a3b45c2` (`v1` to move there; `scripts/pin_hub_reusables.py`); the
+  shared files are in parity with the hub at that commit (`revendor_shared.sh --check`, 29 files).
+* **CONTRIBUTING:** the v2.1.1-beta row.
+* **Checked:** the test suite; the hub's `workflow_lint.py --require-sha-pins --event-driven`. **Not pushed.**

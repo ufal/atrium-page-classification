@@ -12,6 +12,6 @@ permissions:
 
 jobs:
   check-drift:
-    uses: ufal/atrium-project/.github/workflows/para-drift.reusable.yml@4b1c8f8e118cb41651eee12d3363adb630f225a8  # v1
+    uses: ufal/atrium-project/.github/workflows/para-drift.reusable.yml@a3b45c2cbdd9f7bd5a94fad79d74b0dfbf32a814  # v1
     with:
-      hub-ref: 4b1c8f8e118cb41651eee12d3363adb630f225a8
+      hub-ref: a3b45c2cbdd9f7bd5a94fad79d74b0dfbf32a814
